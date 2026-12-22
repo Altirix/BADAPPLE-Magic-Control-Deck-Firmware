@@ -1,0 +1,14 @@
+[package]
+name = "board-check"
+description = "Compares the firmware's pin tables with the boards' netlists"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,109 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "firmware/*"]
+# What `cargo test` and `cargo clippy` run on the host. The firmware crates only build for their own chip.
+default-members = ["crates/board-check", "crates/deck-core", "crates/deck-sim"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+repository = "https://github.com/Altirix/BADAPPLE-Magic-Control-Deck-Firmware"
+
+[workspace.dependencies]
+deck-core = { path = "crates/deck-core" }
+deck-sim = { path = "crates/deck-sim" }
+fw-nrf = { path = "firmware/nrf" }
+
+cobs = { version = "0.5", default-features = false }
+crc = "3.4"
+defmt = "1.2"
+embedded-hal = "1.0"
+embedded-hal-async = "1.0"
+embedded-io-async = "0.7"
+heapless = "0.9"
+postcard = { version = "1.1", default-features = false }
+proptest = "1"
+serde_json = "1"
+serde = { version = "1", default-features = false, features = ["derive"] }
+
+cortex-m = { version = "0.7", features = ["inline-asm"] }
+cortex-m-rt = "0.7"
+defmt-rtt = "1.3"
+embassy-embedded-hal = "0.6"
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread", "defmt"] }
+embassy-futures = "0.1"
+embassy-nrf = { version = "0.11", features = ["defmt", "gpiote", "nrf52840", "time", "time-driver-rtc1", "unstable-pac"] }
+embassy-rp = { version = "0.10", features = ["critical-section-impl", "defmt", "imagedef-secure-exe", "rp235xa", "time-driver", "unstable-pac"] }
+embassy-sync = { version = "0.8", features = ["defmt"] }
+embassy-time = { version = "0.5", features = ["defmt", "defmt-timestamp-uptime"] }
+embassy-usb = { version = "0.6", default-features = false, features = ["defmt", "max-interface-count-4"] }
+panic-probe = { version = "1.0", features = ["print-defmt"] }
+static_cell = "2.1"
+
+[workspace.lints.rust]
+missing_docs = "deny"
+unsafe_code = "deny"
+unreachable_pub = "deny"
+unused_qualifications = "deny"
+rust_2018_idioms = { level = "deny", priority = -1 }
+unused = { level = "deny", priority = -1 }
+nonstandard_style = { level = "deny", priority = -1 }
+
+[workspace.lints.rustdoc]
+all = { level = "deny", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+# Embassy and its dependencies pull in more than one version of some crates. cargo-deny watches those.
+multiple_crate_versions = "allow"
+# Not published to crates.io.
+cargo_common_metadata = "allow"
+# Embassy tasks and futures run on one core and are not Send.
+future_not_send = "allow"
+
+# A keyboard must not reset because of a bad byte: no panics in the code, every fallible step is handled.
+expect_used = "deny"
+indexing_slicing = "deny"
+integer_division_remainder_used = "allow"
+panic = "deny"
+string_slice = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_in_result = "deny"
+unwrap_used = "deny"
+
+# Arithmetic on sensor readings: say what happens on overflow.
+arithmetic_side_effects = "deny"
+as_conversions = "deny"
+float_arithmetic = "deny"
+
+# Every exception to a rule says why.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+multiple_unsafe_ops_per_block = "deny"
+undocumented_unsafe_blocks = "deny"
+
+# Leftovers.
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+let_underscore_must_use = "deny"
+mem_forget = "deny"
+wildcard_enum_match_arm = "deny"
+
+[profile.dev]
+opt-level = 1
+overflow-checks = true
+
+[profile.release]
+codegen-units = 1
+debug = 2
+lto = "fat"
+opt-level = "s"
+overflow-checks = true

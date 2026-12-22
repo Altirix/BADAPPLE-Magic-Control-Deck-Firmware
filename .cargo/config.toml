@@ -1,0 +1,16 @@
+[target.thumbv7em-none-eabihf]
+runner = "probe-rs run --chip nRF52840_xxAA"
+rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x", "-C", "link-arg=-Tdefmt.x"]
+
+[target.thumbv8m.main-none-eabihf]
+runner = "probe-rs run --chip RP235x"
+rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x", "-C", "link-arg=-Tdefmt.x"]
+
+[alias]
+deck = "run --release --target thumbv7em-none-eabihf -p fw-core --bin deck"
+deck-selftest = "run --release --target thumbv7em-none-eabihf -p fw-core --bin deck-selftest"
+dongle-selftest = "run --release --target thumbv7em-none-eabihf -p fw-dongle --bin dongle-selftest"
+touchbar = "run --release --target thumbv8m.main-none-eabihf -p fw-touchbar --bin touchbar"
+
+[env]
+DEFMT_LOG = { value = "info", force = false }

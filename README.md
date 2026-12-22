@@ -1,3 +1,91 @@
 # BadApple Magic Control Deck firmware
 
-Firmware for the control deck's three controllers. Work in progress: the boards are not built yet.
+Firmware for the control deck's three controllers, in Rust on [Embassy](https://embassy.dev). The boards are not
+built yet, so nothing here has run on hardware.
+
+| Crate | What it is |
+|---|---|
+| `crates/deck-core` | Drivers, protocols and rules, with no chip in them. The host tests cover this |
+| `crates/deck-sim` | Simulated chips for those tests. They fail a test that writes what the board can't take |
+| `crates/board-check` | Compares the pin tables with the boards' netlists |
+| `firmware/core` | The core board's nRF52840: `deck` and `deck-selftest` |
+| `firmware/touchbar` | The Touch Bar board's RP2354A: `touchbar`, which runs its own tests at every start |
+| `firmware/dongle` | The dongle's nRF52840: `dongle-selftest` |
+| `firmware/nrf` | What both nRF52840 boards share |
+
+One image serves every build: it works out the model (A1990 or A2141) and the battery at start-up.
+
+## Changing things
+
+- Pins: `board.rs` in each firmware crate, and nowhere else. After a change to the boards, run
+  `python tools/import_pins.py ../BADAPPLE-Magic-Control-Deck`, and `cargo test` names every pin that is wrong.
+- Speeds, key options and timings: `firmware/core/src/settings.rs`.
+- The A2141's keys: `A2141_LAYOUT` in `crates/deck-core/src/keyboard/matrix.rs`. It is empty, so an A2141 types
+  nothing yet. `deck-selftest` prints the place of every key pressed.
+
+## Setting up (Windows)
+
+[Install Rust](https://rustup.rs). The right version and targets install themselves on the first build. Then, for a
+debug probe:
+
+```powershell
+irm https://github.com/probe-rs/probe-rs/releases/latest/download/probe-rs-tools-installer.ps1 | iex
+```
+
+## Checks
+
+```powershell
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo clippy --target thumbv7em-none-eabihf -p fw-nrf -p fw-core -p fw-dongle -- -D warnings
+cargo clippy --target thumbv8m.main-none-eabihf -p fw-touchbar -- -D warnings
+```
+
+CI runs these, a coverage floor of 90 %, the dependency and spelling checks, and builds every image. `main` only
+takes pull requests that pass.
+
+## First power
+
+Go through "Before power" in the hardware repository's `docs/bring-up.md` first. Then load each board over SWD. The
+log appears in the same window.
+
+```powershell
+cargo deck-selftest
+cargo touchbar
+cargo deck-selftest
+cargo dongle-selftest
+```
+
+- The Touch Bar board's SWD is at 1.8 V: the probe must follow the target's voltage. It gets its supply from the core
+  board, which `deck-selftest` switches on, so the core is loaded first, and
+  once more at the end to collect the Touch Bar's results.
+- Never power the dongle from the probe. It runs from its USB port.
+- `deck-selftest` never charges, never turns on the haptic boost and never asks a port for another voltage. If the
+  battery and the cell-count resistor don't fit, it leaves the rails off.
+- `ABSENT` means nothing answered: right for a part that is not plugged in.
+
+When it passes, load the program:
+
+```powershell
+cargo deck
+```
+
+## The core's status LED
+
+| LED | Meaning |
+|---|---|
+| On | Starting |
+| Off | All is well |
+| 2 blinks | The charger does not answer |
+| 3 blinks | The battery does not fit the cell-count resistor, or is flat |
+| 4 blinks | The battery is plugged in backwards |
+| 5 blinks | Only one of the A2141's two keyboard expanders answers |
+
+Hold the power button for three seconds to switch off. A press or a charger starts the deck again; after the battery
+ran empty, only a charger does.
+
+## Not written yet
+
+Bluetooth and the link to the dongle, updates over USB and radio, the touch panel, and the display's high-speed mode.
+The USB ids are the test ids of pid.codes and must be replaced before anyone else gets a deck.

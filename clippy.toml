@@ -1,0 +1,6 @@
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-unwrap-in-tests = true
+avoid-breaking-exported-api = false
+doc-valid-idents = ["RP2354A", "RP2350", "BadApple", "CapsLock", ".."]

@@ -1,0 +1,24 @@
+[package]
+name = "fw-nrf"
+description = "What the core and the dongle share: the nRF52840's start-up, its own tests, USB and radio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+deck-core = { workspace = true, features = ["defmt"] }
+# One core, so turning interrupts off is a critical section.
+cortex-m = { workspace = true, features = ["critical-section-single-core"] }
+defmt.workspace = true
+embassy-executor.workspace = true
+embassy-futures.workspace = true
+embassy-nrf.workspace = true
+embassy-sync.workspace = true
+embassy-time.workspace = true
+embassy-usb.workspace = true
+static_cell.workspace = true
+
+[lints]
+workspace = true

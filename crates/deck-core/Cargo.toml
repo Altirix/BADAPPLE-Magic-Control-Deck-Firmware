@@ -1,0 +1,31 @@
+[package]
+name = "deck-core"
+description = "Hardware-independent logic of the control deck: drivers, protocols and policies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+defmt = ["dep:defmt", "heapless/defmt"]
+
+[dependencies]
+cobs.workspace = true
+crc.workspace = true
+defmt = { workspace = true, optional = true }
+embedded-hal.workspace = true
+embedded-hal-async.workspace = true
+embedded-io-async.workspace = true
+heapless.workspace = true
+postcard.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+deck-sim.workspace = true
+embassy-futures.workspace = true
+embedded-io-async = { workspace = true, features = ["std"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

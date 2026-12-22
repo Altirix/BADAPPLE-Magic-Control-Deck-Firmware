@@ -1,0 +1,19 @@
+//! The control deck's logic, with no chip in it.
+//!
+//! Everything here is `no_std` and generic over `embedded-hal`, so the same code runs on the nRF52840, on the
+//! RP2354A and in the host tests against the simulated chips of `deck-sim`. What depends on the board (pins,
+//! peripherals, tasks) lives in `firmware/`.
+#![cfg_attr(not(test), no_std)]
+
+pub mod applespi;
+pub mod bq25792;
+pub mod ch224q;
+pub mod gauge;
+pub mod keyboard;
+pub mod link;
+pub mod outbox;
+pub mod panel;
+pub mod pcal6416a;
+pub mod pointer;
+pub mod power;
+pub mod selftest;

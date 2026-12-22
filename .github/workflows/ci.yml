@@ -1,0 +1,120 @@
+# Everything a pull request must pass. The branch rule on main requires the job "ci" at the end, which stands for
+# all the others.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: typos,zizmor
+      - run: cargo fmt --all --check
+      - name: Clippy, host crates
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Clippy, nRF52840
+        run: cargo clippy --locked --target thumbv7em-none-eabihf -p fw-nrf -p fw-core -p fw-dongle -- -D warnings
+      - name: Clippy, RP2354A
+        run: cargo clippy --locked --target thumbv8m.main-none-eabihf -p fw-touchbar -- -D warnings
+      - name: Documentation
+        run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: typos
+      - name: Workflow security
+        run: zizmor --offline --persona pedantic .github
+
+  # The host tests, on simulated chips. Fails under 90 % line coverage.
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PROPTEST_CASES: "2048"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-llvm-cov
+      - run: cargo llvm-cov --locked --fail-under-lines 90
+
+  # Every firmware image, for its own chip.
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - name: nRF52840 images
+        run: cargo build --locked --release --target thumbv7em-none-eabihf -p fw-core -p fw-dongle
+      - name: RP2354A image
+        run: cargo build --locked --release --target thumbv8m.main-none-eabihf -p fw-touchbar
+      - name: Collect the images
+        run: |
+          mkdir images
+          for name in deck deck-selftest dongle-selftest; do
+            cp "target/thumbv7em-none-eabihf/release/$name" "images/$name.elf"
+          done
+          cp target/thumbv8m.main-none-eabihf/release/touchbar images/touchbar.elf
+          size images/*.elf | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images
+          path: images/
+          if-no-files-found: error
+
+  dependencies:
+    name: dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-deny
+      - run: cargo deny --locked check
+
+  ci:
+    name: ci
+    if: always()
+    needs: [lint, test, build, dependencies]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done

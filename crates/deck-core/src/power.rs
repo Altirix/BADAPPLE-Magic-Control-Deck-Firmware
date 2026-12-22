@@ -1,0 +1,249 @@
+//! The rules for the battery and the inputs, from the hardware notes (`power.md`, `design-notes.md`).
+
+use embedded_hal_async::{delay::DelayNs, i2c::I2c};
+
+use crate::{
+    bq25792::{Bq25792, Cells, Error, Measurements, Watchdog},
+    ch224q::Source,
+    gauge::Readings,
+};
+
+/// The most the Apple pack may be charged to, whatever its gauge asks for.
+pub const APPLE_PACK_MAX_MV: u16 = 13_050;
+/// The charger's own default for three cells.
+const THREE_CELL_DEFAULT_MV: u16 = 12_600;
+/// The board's clamp on the input current (`ILIM_HIZ`).
+const INPUT_CLAMP_MA: u16 = 2_360;
+/// What an unknown source is asked for: a plain USB port.
+const UNKNOWN_SOURCE_MA: u16 = 500;
+/// What a BC1.2 brick guarantees.
+const BRICK_MA: u16 = 1_500;
+/// The input voltage limit on a 5 V source. The nRF52840's USB supply needs the room.
+const FIVE_VOLT_LIMIT_MV: u16 = 4_800;
+/// Under load, about 5 % left: the Touch Bar controller's supply can't be held below this.
+const CUTOFF_CELL_MV: u16 = 3_450;
+/// On one cell, haptic clicks pull the 3.3 V rail down from here.
+const SOFT_HAPTICS_CELL_MV: u16 = 3_700;
+/// Samples in a row before the cut-off counts.
+const CUTOFF_SAMPLES: u8 = 4;
+
+/// The battery fitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Pack {
+    /// Apple's three-cell pack, with the charge voltage its gauge asks for.
+    Apple {
+        /// Charge voltage, held between the three-cell default and [`APPLE_PACK_MAX_MV`].
+        charge_mv: u16,
+    },
+    /// An own pack of one to three cells.
+    Own(Cells),
+}
+
+/// Why the battery must not be charged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum PackFault {
+    /// The PROG resistor says four cells, or an Apple gauge answers on a board not set for three.
+    WrongProgResistor,
+    /// The battery's voltage is outside 2.5 to 4.35 V a cell: a flat, missing or different pack.
+    VoltageOutOfRange,
+}
+
+impl Pack {
+    /// Works out the pack from the cell count and the gauge, if one answered.
+    ///
+    /// # Errors
+    /// [`PackFault::WrongProgResistor`] when the two don't go together.
+    pub fn identify(cells: Cells, gauge: Option<&Readings>) -> Result<Self, PackFault> {
+        match (cells, gauge) {
+            (Cells::Three, Some(readings)) => Ok(Self::Apple {
+                charge_mv: readings.wanted_voltage_mv.clamp(THREE_CELL_DEFAULT_MV, APPLE_PACK_MAX_MV),
+            }),
+            (Cells::Four, _) | (_, Some(_)) => Err(PackFault::WrongProgResistor),
+            (cells, None) => Ok(Self::Own(cells)),
+        }
+    }
+
+    /// The cell count.
+    #[must_use]
+    pub const fn cells(self) -> Cells {
+        match self {
+            Self::Apple { .. } => Cells::Three,
+            Self::Own(cells) => cells,
+        }
+    }
+
+    /// Whether the haptic rail comes from the 10 V boost, which `HAPTIC_EN` turns on.
+    #[must_use]
+    pub const fn needs_haptic_boost(self) -> bool {
+        matches!(self, Self::Own(Cells::One | Cells::Two))
+    }
+
+    /// Checks the battery voltage against the cell count, before anything is charged.
+    ///
+    /// # Errors
+    /// [`PackFault::VoltageOutOfRange`].
+    pub fn check_voltage(self, vbat_mv: u16) -> Result<(), PackFault> {
+        let count = self.cells().count();
+        let range = count.saturating_mul(2_500)..=count.saturating_mul(4_350);
+        if range.contains(&vbat_mv) { Ok(()) } else { Err(PackFault::VoltageOutOfRange) }
+    }
+
+    /// Whether to go easy on the haptic clicks.
+    #[must_use]
+    pub fn wants_soft_haptics(self, vbat_mv: u16) -> bool {
+        self.cells() == Cells::One && vbat_mv < SOFT_HAPTICS_CELL_MV
+    }
+}
+
+/// The input current to allow with these sources attached, one entry for each port that answered.
+///
+/// The highest voltage supplies and firmware can't see which port that is, so the weakest source sets the limit:
+/// a computer's port is never asked for more than it offers.
+#[must_use]
+pub fn input_current_limit(sources: impl IntoIterator<Item = Source>) -> u16 {
+    sources
+        .into_iter()
+        .map(|source| match source {
+            Source::PowerDelivery { max_ma } => max_ma,
+            Source::Brick => BRICK_MA,
+            Source::Unknown => UNKNOWN_SOURCE_MA,
+        })
+        .min()
+        .unwrap_or(UNKNOWN_SOURCE_MA)
+        .clamp(100, INPUT_CLAMP_MA)
+}
+
+/// The input voltage limit for the voltage now on the input.
+///
+/// The charger latches this at plug-in, and a 20 V value would lock out a 5 V source left on another port. With
+/// several sources the 5 V limit is always safe. With one, 90 % of its voltage.
+#[must_use]
+pub fn input_voltage_limit(vbus_mv: u16, sources: usize) -> u16 {
+    if sources > 1 {
+        return FIVE_VOLT_LIMIT_MV;
+    }
+    let ninety_percent = (vbus_mv / 10).saturating_mul(9);
+    ninety_percent.clamp(FIVE_VOLT_LIMIT_MV, 18_000)
+}
+
+/// Prepares the charger for the pack. The caller drives CE low afterwards, and not before.
+///
+/// The charge voltage goes first: until it is written, a full Apple pack sits at the default setting's
+/// over-voltage threshold and the converter stops. Charging is off in the register while this runs.
+///
+/// # Errors
+/// When the charger does not answer or refuses a value.
+pub async fn configure_charger<I: I2c>(
+    charger: &mut Bq25792<I>,
+    pack: Pack,
+    watchdog: Watchdog,
+) -> Result<(), Error<I::Error>> {
+    if let Pack::Apple { charge_mv } = pack {
+        charger.set_charge_voltage(Cells::Three, charge_mv).await?;
+    }
+    charger.set_charging(false).await?;
+    charger.set_watchdog(watchdog).await?;
+    charger.disable_auto_detection().await?;
+    charger.set_input_voltage_limit(FIVE_VOLT_LIMIT_MV).await?;
+    charger.set_input_current_limit(UNKNOWN_SOURCE_MA).await
+}
+
+/// Reads the battery and allows charging if the voltage fits the pack.
+///
+/// # Errors
+/// The outer error is the charger's, the inner one says what is wrong with the pack.
+pub async fn check_pack<I: I2c>(
+    charger: &mut Bq25792<I>,
+    delay: &mut impl DelayNs,
+    pack: Pack,
+) -> Result<Result<Measurements, PackFault>, Error<I::Error>> {
+    let measurements = charger.measure(delay).await?;
+    let verdict = pack.check_voltage(measurements.vbat_mv);
+    charger.set_charging(verdict.is_ok()).await?;
+    Ok(verdict.map(|()| measurements))
+}
+
+/// Below this there is no battery, only what leaks onto the pin.
+const NO_BATTERY_MV: u16 = 1_000;
+/// Half a second after charging starts, a pack still below this is plugged in backwards.
+const REVERSED_MV: u16 = 2_200;
+
+/// How far the deck may go with what was found at start-up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum StartUp {
+    /// Rails on, charging allowed.
+    Battery(Pack),
+    /// Rails on from USB, nothing to charge.
+    NoBattery(Pack),
+    /// Rails stay off.
+    Halt(PackFault),
+}
+
+impl StartUp {
+    /// Decides from the pack and the first battery reading.
+    #[must_use]
+    pub fn decide(pack: Result<Pack, PackFault>, vbat_mv: u16) -> Self {
+        match pack {
+            Err(fault) => Self::Halt(fault),
+            Ok(pack @ Pack::Own(_)) if vbat_mv < NO_BATTERY_MV => Self::NoBattery(pack),
+            Ok(pack) => match pack.check_voltage(vbat_mv) {
+                Ok(()) => Self::Battery(pack),
+                Err(fault) => Self::Halt(fault),
+            },
+        }
+    }
+
+    /// The pack, unless something is wrong with it.
+    #[must_use]
+    pub const fn pack(self) -> Option<Pack> {
+        match self {
+            Self::Battery(pack) | Self::NoBattery(pack) => Some(pack),
+            Self::Halt(_) => None,
+        }
+    }
+}
+
+/// Whether an own pack is plugged in backwards.
+///
+/// Read the battery half a second after CE went low, and raise CE again if this is true: the charger's 100 mA would
+/// otherwise hold the reverse-polarity transistor half on.
+#[must_use]
+pub const fn is_reversed(pack: Pack, vbat_mv: u16) -> bool {
+    matches!(pack, Pack::Own(_)) && vbat_mv < REVERSED_MV
+}
+
+/// Watches for an empty battery.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cutoff {
+    low_samples: u8,
+    tripped: bool,
+}
+
+impl Cutoff {
+    /// As it was when the deck shut down with an empty battery: only power on the input lets it start.
+    #[must_use]
+    pub const fn tripped() -> Self {
+        Self { low_samples: 0, tripped: true }
+    }
+
+    /// Takes one battery reading. Don't take one during a haptic click.
+    ///
+    /// Returns true once the deck must shut down. It stays true until there is power on the input: an unloaded
+    /// cell recovers, and must not start the deck again.
+    pub fn sample(&mut self, cells: Cells, vbat_mv: u16, input_present: bool) -> bool {
+        if input_present {
+            *self = Self::default();
+            return false;
+        }
+        if vbat_mv < cells.count().saturating_mul(CUTOFF_CELL_MV) {
+            self.low_samples = self.low_samples.saturating_add(1);
+        } else {
+            self.low_samples = 0;
+        }
+        self.tripped |= self.low_samples >= CUTOFF_SAMPLES;
+        self.tripped
+    }
+}
