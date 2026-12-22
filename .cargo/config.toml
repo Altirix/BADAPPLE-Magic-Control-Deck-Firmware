@@ -11,6 +11,13 @@ deck = "run --release --target thumbv7em-none-eabihf -p fw-core --bin deck"
 deck-selftest = "run --release --target thumbv7em-none-eabihf -p fw-core --bin deck-selftest"
 dongle-selftest = "run --release --target thumbv7em-none-eabihf -p fw-dongle --bin dongle-selftest"
 touchbar = "run --release --target thumbv8m.main-none-eabihf -p fw-touchbar --bin touchbar"
+try-keyboard = "run --release --target thumbv7em-none-eabihf -p fw-core --bin try-keyboard"
+try-lights = "run --release --target thumbv7em-none-eabihf -p fw-core --bin try-lights"
+try-power = "run --release --target thumbv7em-none-eabihf -p fw-core --bin try-power"
+try-radio = "run --release --target thumbv7em-none-eabihf -p fw-core --bin try-radio"
+try-trackpad = "run --release --target thumbv7em-none-eabihf -p fw-core --bin try-trackpad"
+try-usb = "run --release --target thumbv7em-none-eabihf -p fw-core --bin try-usb"
+try-screen = "run --release --target thumbv8m.main-none-eabihf -p fw-touchbar --bin try-screen"
 
 [env]
 DEFMT_LOG = { value = "info", force = false }

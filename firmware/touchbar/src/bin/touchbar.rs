@@ -3,7 +3,10 @@
 #![no_std]
 #![no_main]
 
-use deck_core::link::{FromTouchBar, Link, PROTOCOL, ToTouchBar};
+use deck_core::{
+    link::{FromTouchBar, Link, PROTOCOL, ToTouchBar},
+    test_card::Card,
+};
 use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_rp::uart::{self, BufferedUart};
@@ -29,7 +32,7 @@ async fn main(spawner: Spawner) {
     for (check, outcome) in results {
         defmt::info!("{}: {}", check, outcome);
     }
-    display.test_picture().await;
+    display.show(Card::Thirds).await;
 
     let mut link = ToCore::new(board.link);
     let mut result = link.send(FromTouchBar::Hello { protocol: PROTOCOL }).await;

@@ -17,3 +17,4 @@ pub mod pcal6416a;
 pub mod pointer;
 pub mod power;
 pub mod selftest;
+pub mod test_card;

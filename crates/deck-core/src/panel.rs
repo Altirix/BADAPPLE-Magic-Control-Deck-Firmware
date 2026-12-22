@@ -60,19 +60,6 @@ pub const fn brightness(level: u8) -> [u8; 2] {
     [0x51, level]
 }
 
-/// A line of one colour, with the command that adds it below the last line.
-#[must_use]
-pub fn solid_line([red, green, blue]: [u8; 3]) -> [u8; LINE_BYTES + 1] {
-    let mut line = [0; LINE_BYTES + 1];
-    if let Some((command, pixels)) = line.split_first_mut() {
-        *command = 0x3C;
-        for pixel in pixels.chunks_exact_mut(3) {
-            pixel.copy_from_slice(&[red, green, blue]);
-        }
-    }
-    line
-}
-
 /// Builds the DSI packet for a command and its parameters. `None` if it is empty or longer than a line.
 #[must_use]
 pub fn packet(command: &[u8]) -> Option<Vec<u8, MAX_PACKET>> {

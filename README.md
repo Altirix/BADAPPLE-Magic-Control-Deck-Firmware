@@ -8,8 +8,8 @@ built yet, so nothing here has run on hardware.
 | `crates/deck-core` | Drivers, protocols and rules, with no chip in them. The host tests cover this |
 | `crates/deck-sim` | Simulated chips for those tests. They fail a test that writes what the board can't take |
 | `crates/board-check` | Compares the pin tables with the boards' netlists |
-| `firmware/core` | The core board's nRF52840: `deck` and `deck-selftest` |
-| `firmware/touchbar` | The Touch Bar board's RP2354A: `touchbar`, which runs its own tests at every start |
+| `firmware/core` | The core board's nRF52840: `deck`, `deck-selftest` and the `try-` programs |
+| `firmware/touchbar` | The Touch Bar board's RP2354A: `touchbar`, which runs its own tests at every start, and `try-screen` |
 | `firmware/dongle` | The dongle's nRF52840: `dongle-selftest` |
 | `firmware/nrf` | What both nRF52840 boards share |
 
@@ -65,7 +65,26 @@ cargo dongle-selftest
   battery and the cell-count resistor don't fit, it leaves the rails off.
 - `ABSENT` means nothing answered: right for a part that is not plugged in.
 
-When it passes, load the program:
+## Trying one part at a time
+
+Each of these is a program of its own, for looking at or touching one part. Stop it with Ctrl+C.
+
+| Command | Board | What it does |
+|---|---|---|
+| `cargo try-screen` | Touch Bar | Colours, gradient, checks, a ruler to measure the glass, then brightness from dark to full |
+| `cargo try-keyboard` | Core | Prints every key and the power button. The caps-lock light is on while a key is down |
+| `cargo try-trackpad` | Core | Prints every finger's place and force, the clicks, and the pointer movement |
+| `cargo try-lights` | Core | Blinks the status LED and fades the keyboard light |
+| `cargo try-power` | Core | Prints battery, charger and port readings every second. Switches nothing on |
+| `cargo try-usb` | Core | The power button moves the computer's pointer in a square, caps lock switches the status LED |
+| `cargo try-radio` | Core | Pings a dongle that runs `cargo dongle-selftest`, and prints how many answers come back |
+
+The Touch Bar board gets its supply from the core board, so run `cargo deck-selftest` on the core before
+`cargo try-screen`. Like the self-test, none of them charges the battery or turns on the haptic boost.
+
+## The program
+
+When everything passes, load it:
 
 ```powershell
 cargo deck

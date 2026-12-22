@@ -9,7 +9,7 @@ use std::{collections::VecDeque, convert::Infallible};
 
 use deck_core::{
     link::{FromTouchBar, Link, MAX_FRAME, PROTOCOL, Receiver, ToTouchBar, TouchBarCheck, encode},
-    panel::{LINE_BYTES, Lane, START_UP, Step, brightness, packet, send_low_power, solid_line},
+    panel::{LINE_BYTES, Lane, START_UP, Step, brightness, packet, send_low_power},
     selftest::{Outcome, Reason},
 };
 use embassy_futures::block_on;
@@ -161,9 +161,11 @@ fn the_start_up_commands_all_fit() {
         Step::Wait(ms) => *ms <= 200,
     }));
     assert_eq!(brightness(9), [0x51, 9]);
-    let line = solid_line([1, 2, 3]);
-    assert_eq!((line[0], &line[1..4], &line[178..]), (0x3C, &[1, 2, 3][..], &[1, 2, 3][..]));
-    assert!(packet(&line).is_some() && packet(&[]).is_none() && packet(&[0; LINE_BYTES + 2]).is_none());
+    assert!(
+        packet(&[0; LINE_BYTES + 1]).is_some()
+            && packet(&[]).is_none()
+            && packet(&[0; LINE_BYTES + 2]).is_none()
+    );
 }
 
 /// A serial port joined to itself, which moves a few bytes at a time.

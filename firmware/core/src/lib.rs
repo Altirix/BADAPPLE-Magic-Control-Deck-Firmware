@@ -1,9 +1,11 @@
 //! The core board: pins, buses, rails and tasks. The rules they follow are in `deck-core`, where the host tests
 //! can reach them.
 //!
-//! `src/bin/deck.rs` is the program, `src/bin/deck-selftest.rs` the initialisation tests.
+//! `src/bin/deck.rs` is the program, `src/bin/deck-selftest.rs` the initialisation tests, and
+//! `src/bin/try-*.rs` try one part each by hand.
 #![no_std]
 
+pub mod bench;
 pub mod board;
 pub mod i2c;
 pub mod input;

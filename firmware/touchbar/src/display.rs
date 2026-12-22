@@ -1,6 +1,9 @@
 //! The display, in low-power mode: slow, but plain GPIO can do it.
 
-use deck_core::panel::{self, LENGTH, Lane, START_UP, Step, brightness, packet, send_low_power, solid_line};
+use deck_core::{
+    panel::{self, LENGTH, Lane, START_UP, Step, brightness, packet, send_low_power},
+    test_card::Card,
+};
 use embassy_rp::gpio::{Level, Output};
 use embassy_time::{Duration, Timer, with_timeout};
 
@@ -50,17 +53,11 @@ impl Display {
         self.send(&brightness(level));
     }
 
-    /// Fills the bar with red, green and blue thirds. Takes about a second.
-    pub async fn test_picture(&mut self) {
-        const THIRD: u16 = LENGTH.div_ceil(3);
+    /// Shows a test picture. Takes about a second.
+    pub async fn show(&mut self, card: Card) {
         self.send(&[0x2C, 0xFF]);
-        for line in 0..LENGTH {
-            let colour = match line / THIRD {
-                0 => [0xFF, 0, 0],
-                1 => [0, 0xFF, 0],
-                _ => [0, 0, 0xFF],
-            };
-            self.send(&solid_line(colour));
+        for along in 0..LENGTH {
+            self.send(&card.line(along));
             embassy_futures::yield_now().await;
         }
     }

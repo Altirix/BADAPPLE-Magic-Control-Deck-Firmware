@@ -9,7 +9,7 @@ use deck_core::{
     applespi::{Command, Event},
     ch224q::Ch224q,
     gauge::Gauge,
-    keyboard::matrix::{Contacts, Matrix},
+    keyboard::matrix::Matrix,
     link::{FromTouchBar, PROTOCOL, ToTouchBar},
     power::{Pack, StartUp},
     selftest::{self, ChargerFindings, Model, Outcome, PowerBus, Reason, Tally},
@@ -18,28 +18,22 @@ use defmt::{error, info, warn};
 use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_futures::join::join4;
-use embassy_nrf::{
-    gpio::{Input, Output},
-    pac,
-    radio::ieee802154::Radio,
-};
-use embassy_sync::mutex::Mutex;
+use embassy_nrf::{gpio::Output, pac, radio::ieee802154::Radio};
 use embassy_time::{Delay, Duration, Timer, with_timeout};
 use fw_core::{
+    bench,
     board::{Board, Irqs, LinkPort},
-    i2c::{Device, PdBuses, Port, SharedBus},
+    i2c::{Device, PdBuses, Port},
     link::{self, Link},
     trackpad::Trackpad,
 };
 use fw_nrf::{Supply, checks, radio};
 use panic_probe as _;
-use static_cell::StaticCell;
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     // One test at a time: no other tasks.
     let _: Spawner = spawner;
-    static BUS: StaticCell<SharedBus> = StaticCell::new();
 
     let mut board = Board::new(fw_nrf::start(Supply::External));
     let mut tally = Tally::default();
@@ -68,7 +62,7 @@ async fn main(spawner: Spawner) {
     }
     report(&mut tally, "power bus at rest", at_rest(idle));
 
-    let bus = BUS.init(Mutex::new(board.power_bus));
+    let bus = bench::share(board.power_bus).await;
     let mut device = Device::new(bus);
     let (outcome, findings) = selftest::check_charger(device.clone(), &mut Delay).await;
     report(&mut tally, "charger", outcome);
@@ -110,9 +104,13 @@ async fn main(spawner: Spawner) {
     finish(&tally, &mut board.led).await;
     info!("press keys, touch the trackpad, press the power button: each is printed");
     join4(
-        print_trackpad(&mut trackpad),
-        print_matrix(&mut matrix, model == Ok(Model::A2141)),
-        print_button(&mut board.button),
+        bench::print_trackpad(&mut trackpad),
+        async {
+            if model == Ok(Model::A2141) {
+                bench::print_matrix(&mut matrix).await;
+            }
+        },
+        bench::print_button(&mut board.button),
         blink(&mut board.led),
     )
     .await;
@@ -226,52 +224,6 @@ async fn greet(link: &mut Link) -> Option<u8> {
         }
     }
     None
-}
-
-async fn print_trackpad(trackpad: &mut Trackpad) {
-    loop {
-        trackpad.wait().await;
-        match trackpad.read().await {
-            Ok(event) => info!("trackpad: {}", event),
-            Err(error) => {
-                warn!("trackpad: {}", error);
-                Timer::after_millis(200).await;
-            }
-        }
-    }
-}
-
-/// Prints the crossing of every key pressed: what `A2141_LAYOUT` is to be filled in from.
-async fn print_matrix(matrix: &mut Matrix<Device>, fitted: bool) {
-    if !fitted {
-        return;
-    }
-    let mut before = Contacts::OPEN;
-    loop {
-        match matrix.scan().await {
-            Ok(now) if now != before => {
-                for (y, x) in now.closed() {
-                    info!("key: A2141_LAYOUT[{}][{}]", y, x);
-                }
-                info!("key: modifiers {=u8:03b}", now.modifiers);
-                before = now;
-            }
-            Ok(_) => {}
-            Err(error) => warn!("keyboard: {}", error),
-        }
-        Timer::after_millis(20).await;
-    }
-}
-
-async fn print_button(button: &mut Input<'static>) {
-    loop {
-        button.wait_for_low().await;
-        info!("power button pressed");
-        Timer::after_millis(20).await;
-        button.wait_for_high().await;
-        info!("power button released");
-        Timer::after_millis(20).await;
-    }
 }
 
 async fn blink(led: &mut Output<'static>) {
