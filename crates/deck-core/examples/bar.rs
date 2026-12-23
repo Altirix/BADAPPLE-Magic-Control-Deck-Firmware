@@ -7,7 +7,7 @@
 use std::{fs, io, path::Path};
 
 use deck_core::{
-    bar::{Bar, Canvas, Colour, HEIGHT, screens::Screen, state::State},
+    bar::{Bar, Canvas, Colour, Column, Contact, HEIGHT, Phase, screens::Screen, state::State},
     deck::{Battery, Charge, Host, Pairing},
     keyboard::keymap::Layer,
     link::DeckState,
@@ -20,9 +20,11 @@ const SPACE: usize = 12;
 struct Picture(Vec<Vec<Colour>>);
 
 impl Canvas for Picture {
-    fn set(&mut self, x: u16, y: u16, colour: Colour) {
-        if let Some(pixel) = self.0.get_mut(usize::from(y)).and_then(|row| row.get_mut(usize::from(x))) {
-            *pixel = colour;
+    fn column(&mut self, x: u16, column: &Column) {
+        for (row, colour) in self.0.iter_mut().zip(column) {
+            if let Some(pixel) = row.get_mut(usize::from(x)) {
+                *pixel = *colour;
+            }
         }
     }
 }
@@ -77,6 +79,27 @@ fn main() -> io::Result<()> {
     }
     add(LENGTH, deck, |bar| bar.updating(Some(62), 0));
 
+    // A finger on a key, on both kinds of slider and on a note, and a screen on its way to another.
+    for (screen, x) in
+        [(Screen::Keys, 490), (Screen::Media, 1_250), (Screen::Deck, 1_150), (Screen::Battery, 1_890)]
+    {
+        let mut bar = Bar::new(LENGTH);
+        bar.deck(deck, 0);
+        bar.show(screen);
+        bar.touch(Contact { id: 0, x, y: 30, phase: Phase::Down }, 0);
+        draw(&mut bar);
+        bar.redraw();
+        rows.extend(draw_at(&mut bar, 1_000));
+    }
+    let mut bar = Bar::new(LENGTH);
+    bar.deck(deck, 0);
+    draw(&mut bar);
+    bar.show(Screen::Media);
+    for time in [0, 50, 100, 150, 200] {
+        bar.redraw();
+        rows.extend(draw_at(&mut bar, time));
+    }
+
     let mut bar = Bar::new(LENGTH);
     bar.deck(deck, 0);
     bar.deck(on_charger, 0);
@@ -88,8 +111,12 @@ fn main() -> io::Result<()> {
 
 /// Draws a bar, with some room under it.
 fn draw(bar: &mut Bar) -> Vec<Vec<Colour>> {
+    draw_at(bar, 0)
+}
+
+fn draw_at(bar: &mut Bar, now: u64) -> Vec<Vec<Colour>> {
     let mut picture = Picture(vec![vec![[0; 3]; usize::from(LENGTH)]; usize::from(HEIGHT)]);
-    bar.draw(&mut picture, 0);
+    bar.draw(&mut picture, now);
     picture.0.extend(vec![vec![[70, 70, 74]; usize::from(LENGTH)]; SPACE]);
     picture.0
 }

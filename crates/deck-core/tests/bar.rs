@@ -9,8 +9,8 @@ use std::ops::Range;
 
 use deck_core::{
     bar::{
-        Action, Bar, CHARGER_NOTE_MS, Canvas, Colour, Contact, DIM_AFTER_MS, HEIGHT, Light, OFF_AFTER_MS,
-        Phase,
+        Action, Bar, CHARGER_NOTE_MS, Canvas, Colour, Column, Contact, DIM_AFTER_MS, HEIGHT, Light,
+        OFF_AFTER_MS, Phase,
         screens::{self, Screen},
         state::State,
     },
@@ -71,9 +71,9 @@ impl Glass {
 }
 
 impl Canvas for Glass {
-    fn set(&mut self, x: u16, y: u16, colour: Colour) {
-        assert!(x < self.length && y < HEIGHT, "({x}, {y}) is outside the display");
-        self.pixels[usize::from(x) * usize::from(HEIGHT) + usize::from(y)] = colour;
+    fn column(&mut self, x: u16, column: &Column) {
+        assert!(x < self.length, "{x} is outside the display");
+        self.pixels[usize::from(x) * column.len()..][..column.len()].copy_from_slice(column);
     }
 }
 
@@ -104,6 +104,26 @@ fn picture(bar: &Bar, now: u64) -> Glass {
     bar.redraw();
     assert_eq!(bar.draw(&mut glass, now), Some(0..LENGTH));
     glass
+}
+
+const AMBER: Colour = [255, 176, 32];
+
+const fn is_green([red, green, blue]: Colour) -> bool {
+    green > red.saturating_add(40) && green > blue.saturating_add(40)
+}
+
+/// The glass of a key with nothing on it.
+const fn is_dark([red, green, blue]: Colour) -> bool {
+    red < 45 && green < 45 && blue < 50
+}
+
+const fn is_white([red, green, blue]: Colour) -> bool {
+    red > 200 && green > 200 && blue > 200
+}
+
+/// Whether the middle of the bar asks for the user.
+fn is_alarming(picture: &Glass) -> bool {
+    picture.columns(156..1_836).contains(&AMBER)
 }
 
 fn finger(bar: &mut Bar, phase: Phase, x: u16, now: u64) {
@@ -280,32 +300,31 @@ fn plugging_in_a_charger_shows_a_note_for_a_while() {
     let mut bar = bar();
     bar.deck(on(Charge::Charging, 64), 1_000);
     let note = picture(&bar, 1_000);
-    assert_eq!(note.at(170, 2), [31, 122, 69], "green from the left");
+    assert!(is_green(note.at(200, 10)), "green from the left");
     let after = picture(&bar, 1_000 + CHARGER_NOTE_MS);
-    assert_eq!(after.at(220, 2), [44, 44, 48], "the keys again");
-    assert_eq!(after.at(1_990, 2), [31, 122, 69], "the battery stays green");
+    assert!(is_dark(after.at(200, 10)), "the keys again");
+    assert!(is_green(after.at(1_990, 10)), "the battery stays green");
 
     // Starting on a charger is no news, and neither is going on charging.
     let mut bar = Bar::new(LENGTH);
     bar.deck(on(Charge::Charging, 64), 0);
     bar.deck(on(Charge::NearlyFull, 95), 0);
-    assert_eq!(picture(&bar, 0).at(220, 2), [44, 44, 48]);
+    assert!(is_dark(picture(&bar, 0).at(200, 10)));
 }
 
 #[test]
 fn a_low_battery_asks_once() {
     let mut bar = bar();
-    let red = [196, 48, 43];
     bar.deck(on(Charge::Discharging, 10), 0);
-    assert_eq!(picture(&bar, 0).at(220, 2), red);
+    assert!(is_alarming(&picture(&bar, 0)));
     tap(&mut bar, F1, 0);
-    assert_eq!(picture(&bar, 0).at(220, 2), [44, 44, 48]);
+    assert!(!is_alarming(&picture(&bar, 0)));
     bar.deck(on(Charge::Discharging, 9), 0);
-    assert_eq!(picture(&bar, 0).at(220, 2), [44, 44, 48]);
+    assert!(!is_alarming(&picture(&bar, 0)));
     // Charged and run down again, it asks again.
     bar.deck(on(Charge::Charging, 30), 0);
     bar.deck(on(Charge::Discharging, 10), 0);
-    assert_eq!(picture(&bar, 0).at(220, 2), red);
+    assert!(is_alarming(&picture(&bar, 0)));
 }
 
 #[test]
@@ -315,7 +334,11 @@ fn a_passkey_shows_how_many_digits_are_typed() {
     let at_rest = picture(&bar, 0);
     let digits = |bar: &Bar| {
         let picture = picture(bar, 0);
-        (0..6_u16).filter(|digit| picture.at(156 + 1_048 + 64 * digit + 28, 30) == [244, 244, 245]).count()
+        (0..6_u16)
+            .filter(|digit| {
+                picture.at(156 + 968 + 62 + 68 * digit + if *digit > 2 { 16 } else { 0 }, 30) == [255; 3]
+            })
+            .count()
     };
     let mut last = at_rest.clone();
     for typed in 0..=6 {
@@ -380,9 +403,11 @@ fn the_timer_runs_stops_and_says_when_it_is_over() {
     let end = 100_000 + 5 * 60_000;
     let mut glass = Glass::new(LENGTH);
     bar.draw(&mut glass, end - 1);
-    assert_eq!(glass.at(1_000, 2), [24, 24, 27]);
+    assert!(!is_alarming(&glass));
     bar.draw(&mut glass, end);
-    assert_eq!(glass.at(1_000, 2), [47, 111, 228], "the note");
+    // The note moves in.
+    bar.draw(&mut glass, end + 1_000);
+    assert!(is_alarming(&glass), "the note");
     assert_eq!(bar.light(end + OFF_AFTER_MS), Light::On(160), "it stays on for the note");
     tap(&mut bar, 1_000, end);
     let mut five = self::bar();
@@ -390,7 +415,8 @@ fn the_timer_runs_stops_and_says_when_it_is_over() {
     for _ in 0..4 {
         tap(&mut five, 1_480, 0);
     }
-    assert!(picture(&bar, end) == picture(&five, 0));
+    bar.draw(&mut glass, end + 2_000);
+    assert!(picture(&bar, end + 3_000) == picture(&five, 0));
     for _ in 0..60 {
         tap(&mut five, 1_610, 0);
     }
@@ -431,10 +457,10 @@ fn layers_and_caps_lock_show_at_the_right_end() {
         bar.deck(DeckState { layer, caps_lock, ..on(Charge::Discharging, 64) }, 0);
         picture(&bar, 0)
     };
-    let white = [244, 244, 245];
-    assert_ne!(shown(Layer::Base, false).at(2_100, 2), white);
+    let is_lit = |sign: &Glass| is_white(sign.at(2_100, 10));
+    assert!(!is_lit(&shown(Layer::Base, false)));
     let signs = [shown(Layer::Numbers, false), shown(Layer::Navigation, false), shown(Layer::Base, true)];
-    assert!(signs.iter().all(|sign| sign.at(2_100, 2) == white));
+    assert!(signs.iter().all(is_lit));
     assert!(signs[0] != signs[1] && signs[1] != signs[2] && signs[0] != signs[2]);
 }
 
@@ -444,7 +470,7 @@ fn fn_brings_up_the_function_row_from_everywhere_but_not_over_a_question() {
     let mut bar = bar();
     bar.deck(deck, 0);
     let row = picture(&bar, 0);
-    assert_eq!(row.at(220, 2), [44, 44, 48], "a key, and not the low battery");
+    assert!(!is_alarming(&row), "keys, and not the low battery");
     for screen in SCREENS {
         bar.show(screen);
         assert!(picture(&bar, 0) == row, "{screen:?}");
@@ -461,8 +487,103 @@ fn only_what_changed_is_drawn() {
     assert_eq!(bar.draw(&mut glass, 0), None);
     bar.deck(on(Charge::Discharging, 63), 0);
     assert_eq!(bar.draw(&mut glass, 0), Some(1_964..LENGTH));
+    // The lens with its shadow.
     finger(&mut bar, Phase::Down, F1, 0);
-    assert_eq!(bar.draw(&mut glass, 0), Some(156..284));
+    assert_eq!(bar.draw(&mut glass, 0), Some(142..298));
+    // The menu's glass instead of the keys', and nothing of Escape and the battery.
+    let mut bar = self::bar();
+    bar.draw(&mut glass, 0);
+    bar.show(Screen::Menu);
+    assert_eq!(bar.draw(&mut glass, 0), Some(156..1_956));
+}
+
+/// Draws every 10 ms until nothing changes any more, and says how long that took.
+fn settle(bar: &mut Bar, glass: &mut Glass, from: u64) -> u64 {
+    let last = (0..200).filter(|step| bar.draw(glass, from + 10 * step).is_some()).last();
+    last.map_or(0, |step| 10 * step)
+}
+
+#[test]
+fn a_lens_grows_under_the_finger_moves_with_it_and_goes_away() {
+    let mut bar = bar();
+    let mut glass = Glass::new(LENGTH);
+    settle(&mut bar, &mut glass, 0);
+    let at_rest = glass.clone();
+
+    finger(&mut bar, Phase::Down, F1, 2_000);
+    let time = settle(&mut bar, &mut glass, 2_000);
+    assert!((100..=400).contains(&time), "it is there after {time} ms");
+    let differs = |glass: &Glass, part: Range<u16>| glass.columns(part.clone()) != at_rest.columns(part);
+    assert!(differs(&glass, 156..284), "it is on F1");
+    assert!(!differs(&glass, 298..LENGTH), "and nowhere else");
+    // It is higher than the glass under it.
+    assert!(is_dark(at_rest.at(F1, 0)) && glass.at(F1, 0) > at_rest.at(F1, 0));
+
+    // To another key without a jump: it is between them first.
+    finger(&mut bar, Phase::Down, F3, 4_000);
+    bar.draw(&mut glass, 4_030);
+    assert!(differs(&glass, 300..420));
+    settle(&mut bar, &mut glass, 4_040);
+    assert!(!differs(&glass, 156..412) && differs(&glass, 428..556));
+
+    finger(&mut bar, Phase::Up, F3, 6_000);
+    settle(&mut bar, &mut glass, 6_000);
+    assert!(glass == at_rest);
+}
+
+#[test]
+fn a_knob_goes_with_the_finger_and_rests_in_the_middle_without_a_level() {
+    // The volume, whose level only the computer knows, and the deck's own light.
+    for (screen, start, end, returns) in
+        [(Screen::Media, 844, 1_304, true), (Screen::Deck, 908, 1_348, false)]
+    {
+        let mut bar = bar();
+        bar.show(screen);
+        let mut glass = Glass::new(LENGTH);
+        settle(&mut bar, &mut glass, 0);
+        let knob = |glass: &Glass| {
+            let lit = |x: &u16| (12..18).all(|y| is_white(glass.at(*x, y)));
+            // Not the icons at the ends.
+            let knob: Vec<_> = (start + 60..end - 60).filter(lit).collect();
+            (!knob.is_empty()).then(|| knob[knob.len() / 2])
+        };
+        let at_rest = glass.clone();
+        let place = knob(&at_rest).expect("there is a knob");
+
+        finger(&mut bar, Phase::Down, end - 120, 2_000);
+        settle(&mut bar, &mut glass, 2_000);
+        assert_eq!(knob(&glass), None, "the lens is there instead");
+        finger(&mut bar, Phase::Up, end - 120, 4_000);
+        settle(&mut bar, &mut glass, 4_000);
+        if returns {
+            assert!(place.abs_diff(u16::midpoint(start, end)) <= 1, "{place}");
+            assert!(glass == at_rest);
+        } else {
+            let place = knob(&glass).expect("the knob is back");
+            assert!(place.abs_diff(end - 120) <= 1, "{place}");
+        }
+    }
+}
+
+#[test]
+fn a_new_screen_moves_in_within_300_ms() {
+    let mut bar = bar();
+    let mut glass = Glass::new(LENGTH);
+    bar.draw(&mut glass, 0);
+    bar.show(Screen::Media);
+    let steps: Vec<_> = (0..100).filter(|step| bar.draw(&mut glass, 10 * step).is_some()).collect();
+    assert_eq!(steps, [0, 5, 10, 15, 20, 25], "no more steps than the display can show");
+    let mut there = self::bar();
+    there.show(Screen::Media);
+    assert!(glass == picture(&there, 0));
+
+    // Turning back halfway starts from where the glass is.
+    bar.show(Screen::Keys);
+    bar.draw(&mut glass, 1_000);
+    bar.show(Screen::Menu);
+    settle(&mut bar, &mut glass, 1_070);
+    there.show(Screen::Menu);
+    assert!(glass == picture(&there, 0));
 }
 
 #[test]
@@ -540,7 +661,9 @@ fn any_event() -> impl Strategy<Value = Event> {
         8 => touch.prop_map(|(id, far, near, phase)| {
             Event::Touch(Contact { id, x: if far > 65_000 { far } else { near }, y: 0, phase })
         }),
-        2 => (0..100_000_u64).prop_map(Event::Wait),
+        1 => (0..100_000_u64).prop_map(Event::Wait),
+        // In the middle of a movement.
+        3 => (0..300_u64).prop_map(Event::Wait),
     ]
 }
 

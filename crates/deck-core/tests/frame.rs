@@ -118,6 +118,33 @@ fn a_bar_longer_than_the_memory_is_cut() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
     #[test]
+    fn a_column_is_the_same_as_its_pixels(
+        x in 0..101_u16,
+        column in prop::array::uniform32(any::<[u8; 3]>()),
+        flip_x in any::<bool>(),
+        flip_y in any::<bool>(),
+    ) {
+        let column = std::array::from_fn(|y| column[y % 32]);
+        let shape = Shape { length: 100, flip_x, flip_y };
+        let (mut whole, mut single) = (frame(shape), frame(shape));
+        for near in x.saturating_sub(1)..x + 2 {
+            // What is around it must stay.
+            for y in 0..WIDTH {
+                whole.set(near, y, [9; 3]);
+                single.set(near, y, [9; 3]);
+            }
+        }
+        whole.column(x, &column);
+        for (y, colour) in (0..WIDTH).zip(column) {
+            single.set(x, y, colour);
+        }
+        prop_assert!(
+            receive(&whole.burst(&(0..100), &mut Software).expect("the whole bar"))
+                == receive(&single.burst(&(0..100), &mut Software).expect("the whole bar"))
+        );
+    }
+
+    #[test]
     fn any_part_goes_out_whole(start in 0_u16..2_170, length in 1_u16..40, colour in any::<[u8; 3]>()) {
         let part: Range<u16> = start..(start + length).min(SHAPE.length);
         let mut frame = frame(SHAPE);
