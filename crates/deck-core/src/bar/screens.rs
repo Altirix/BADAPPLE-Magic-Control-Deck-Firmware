@@ -1,0 +1,581 @@
+//! The screens. This is the file to edit to change what the bar shows.
+//!
+//! The left end is Escape, on the model that needs it. The right end is the way to the other screens and the
+//! battery. Between them are 1656 pixels, the same on both models, which is where the screens differ.
+
+use core::fmt::{Arguments, Write};
+
+use heapless::{String, Vec};
+
+use super::{
+    Colour, Icon,
+    state::{self, Layer, State},
+};
+use crate::{
+    deck::{Battery, Charge, Host},
+    keyboard::{Key, hid::MediaKey},
+    link::Press,
+    selftest::Model,
+};
+
+/// The lowest brightness the slider gives: dark, but not lost.
+pub const MIN_BRIGHTNESS: u8 = 12;
+/// What the timer starts with, in minutes.
+pub const TIMER_MINUTES: u8 = 25;
+/// How much its buttons change it by.
+pub const TIMER_STEP: u8 = 5;
+/// The longest it goes.
+pub const TIMER_MAX: u8 = 95;
+
+/// The menu, in its order. A screen that is not in it can't be reached.
+const MENU: &[(Screen, &str, Icon)] = &[
+    (Screen::Media, "Media", Icon::Note),
+    (Screen::Shortcuts, "Shortcuts", Icon::Menu),
+    (Screen::Timer, "Timer", Icon::Clock),
+    (Screen::Deck, "Deck", Icon::Deck),
+    (Screen::Battery, "Battery", Icon::Battery),
+];
+
+const CTRL: u8 = 0x01;
+const SHIFT: u8 = 0x02;
+const ALT: u8 = 0x04;
+const WIN: u8 = 0x08;
+
+/// The shortcuts, for Windows: name, icon, modifiers and HID key code.
+const SHORTCUTS: &[(&str, Icon, u8, u8)] = &[
+    ("Snip", Icon::Snip, WIN | SHIFT, 0x16),    // S
+    ("Clipboard", Icon::Clipboard, WIN, 0x19),  // V
+    ("Emoji", Icon::Emoji, WIN, 0x37),          // Full stop
+    ("Desktop", Icon::Desktop, WIN, 0x07),      // D
+    ("Windows", Icon::Windows, WIN, 0x2B),      // Tab
+    ("Mic", Icon::Microphone, WIN | ALT, 0x0E), // K
+    ("Tasks", Icon::Tasks, CTRL | SHIFT, 0x29), // Escape
+    ("Lock", Icon::Lock, WIN, 0x0F),            // L
+];
+
+/// The function row as media keys: what is drawn, and what is sent if that is not the F-key. The core turns F-keys
+/// into media keys itself, but has none for F3 and F4.
+const MEDIA_ROW: [(Icon, Option<Press>); 12] = [
+    (Icon::ScreenDarker, None),
+    (Icon::ScreenBrighter, None),
+    (Icon::Windows, Some(Press::Shortcut { modifiers: WIN, key: Key(0x2B) })), // Tab
+    (Icon::Search, Some(Press::Shortcut { modifiers: WIN, key: Key(0x16) })),  // S
+    (Icon::KeysDarker, None),
+    (Icon::KeysBrighter, None),
+    (Icon::Previous, None),
+    (Icon::PlayPause, None),
+    (Icon::Next, None),
+    (Icon::Mute, None),
+    (Icon::Quieter, None),
+    (Icon::Louder, None),
+];
+
+/// The computers, with the width of their keys and the gap after them.
+const HOSTS: [(Host, &str, u16, u16); 3] = [
+    (Host::Usb, "Cable", 237, GAP),
+    (Host::Dongle, "Dongle", 237, GAP),
+    (Host::Bluetooth, "Bluetooth", 238, GROUP_GAP),
+];
+
+/// Width of the part that changes with the screen.
+const MIDDLE: u16 = 1_656;
+/// Between two keys, and between two groups of them.
+const GAP: u16 = 8;
+const GROUP_GAP: u16 = 24;
+const KEY: u16 = 128;
+const ESCAPE: u16 = 132;
+const MENU_KEY: u16 = 120;
+
+const INK: Colour = [255; 3];
+/// For what can't be used now.
+const PALE_INK: Colour = [150, 150, 158];
+const DARK_INK: Colour = [17, 17, 19];
+const KEY_COLOUR: Colour = [44, 44, 48];
+const HELD: Colour = [96, 96, 104];
+const PANEL: Colour = [24, 24, 27];
+const LEVEL: Colour = [74, 74, 82];
+const CHOSEN: Colour = [244, 244, 245];
+const BLUE: Colour = [47, 111, 228];
+const GREEN: Colour = [31, 122, 69];
+const RED: Colour = [196, 48, 43];
+
+/// What fills the middle of the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Screen {
+    /// The function keys.
+    Keys,
+    /// The list of screens.
+    Menu,
+    /// Playback, volume and the computer's screen brightness.
+    Media,
+    /// Key combinations.
+    Shortcuts,
+    /// A timer.
+    Timer,
+    /// Which computer the keys go to, and the deck's lights.
+    Deck,
+    /// Charge, time, power and charger.
+    Battery,
+}
+
+impl Screen {
+    /// The screen the bar starts with and the "F-keys" button goes back to.
+    pub const HOME: Self = Self::Keys;
+}
+
+/// What a touch on an item does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Role {
+    /// Nothing: it only shows something.
+    Nothing,
+    /// A key, down for as long as the finger is.
+    Hold(Press),
+    /// A slider for the keyboard light.
+    KeyLight,
+    /// A slider for the bar's brightness.
+    Brightness,
+    /// A slider whose level only the computer knows: it sends steps.
+    Steps {
+        down: MediaKey,
+        up: MediaKey,
+    },
+    // The rest happens when the finger leaves the item it came down on.
+    Once(Press),
+    Go(Screen),
+    Use(Host),
+    Pair(bool),
+    Dismiss,
+    TimerStartStop,
+    TimerLonger,
+    TimerShorter,
+    TimerReset,
+}
+
+const fn media(key: MediaKey) -> Role {
+    Role::Hold(Press::Media(key))
+}
+
+/// Where an item's text and icon sit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    Middle,
+    Left,
+    /// A slider: one icon at each end, and marks between them if it has no level.
+    Ends {
+        last: Icon,
+        marks: bool,
+    },
+}
+
+pub(super) type Text = String<56>;
+
+/// One key, slider or note on the bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Item {
+    pub(super) x: u16,
+    pub(super) width: u16,
+    pub(super) role: Role,
+    pub(super) icon: Option<Icon>,
+    pub(super) text: Text,
+    pub(super) place: Place,
+    pub(super) ink: Colour,
+    pub(super) ground: Colour,
+    /// The left part in another colour: how wide, and which.
+    pub(super) fill: (u16, Colour),
+    /// A finger is on it.
+    pub(super) held: bool,
+}
+
+impl Item {
+    fn new(role: Role, icon: Option<Icon>, text: &str) -> Self {
+        Self {
+            x: 0,
+            width: 0,
+            role,
+            icon,
+            text: written(format_args!("{text}")),
+            place: Place::Middle,
+            ink: INK,
+            ground: if role == Role::Nothing { PANEL } else { KEY_COLOUR },
+            fill: (0, LEVEL),
+            held: false,
+        }
+    }
+
+    fn note(icon: Icon, text: Arguments<'_>) -> Self {
+        Self { text: written(text), ..Self::new(Role::Nothing, Some(icon), "") }
+    }
+
+    fn slider(role: Role, first: Icon, last: Icon, level: Option<u8>) -> Self {
+        let item = Self::new(role, Some(first), "");
+        let place = Place::Ends { last, marks: level.is_none() };
+        Self { place, ..item }.filled(level.map_or(0, percent_of), LEVEL)
+    }
+
+    /// Fills this many percent from the left. The width is worked out when the item gets its place.
+    fn filled(mut self, percent: u8, colour: Colour) -> Self {
+        self.fill = (u16::from(percent.min(100)), colour);
+        self
+    }
+
+    const fn left(mut self) -> Self {
+        self.place = Place::Left;
+        self
+    }
+
+    const fn on(mut self, ground: Colour) -> Self {
+        self.ground = ground;
+        self
+    }
+
+    const fn chosen(mut self) -> Self {
+        self.ground = CHOSEN;
+        self.ink = DARK_INK;
+        self
+    }
+
+    /// Where it starts, and where the next pixel after it is.
+    pub(super) const fn place(&self) -> (u16, u16) {
+        (self.x, self.x.saturating_add(self.width))
+    }
+
+    /// Its colour, `along` its own length.
+    pub(super) const fn colour_at(&self, along: u16) -> Colour {
+        match self.fill {
+            (width, colour) if along < width => colour,
+            _ if self.held => HELD,
+            _ => self.ground,
+        }
+    }
+}
+
+/// Everything on the bar, from left to right.
+pub(super) type View = Vec<Item, 20>;
+
+/// What the bar tells by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Note {
+    TimeUp,
+    LowBattery,
+    PluggedIn,
+}
+
+/// What decides how the bar looks.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Shown<'a> {
+    pub(super) length: u16,
+    pub(super) state: &'a State,
+    pub(super) screen: Screen,
+    /// What the bar itself has to say. The deck's own questions go before it.
+    pub(super) note: Option<Note>,
+    pub(super) timer_minutes: u8,
+    pub(super) timer_left_ms: u64,
+    pub(super) timer_runs: bool,
+}
+
+/// Puts items next to each other.
+struct Row {
+    view: View,
+    x: u16,
+}
+
+impl Row {
+    /// Adds an item of this width, and leaves this much room behind it.
+    fn add(&mut self, width: u16, gap: u16, mut item: Item) {
+        item.x = self.x;
+        item.width = width;
+        let (percent, colour) = item.fill;
+        let fill = u32::from(width).saturating_mul(u32::from(percent)) / 100;
+        item.fill = (u16::try_from(fill).unwrap_or(width), colour);
+        self.x = self.x.saturating_add(width).saturating_add(gap);
+        let added = self.view.push(item);
+        debug_assert!(added.is_ok(), "the longest screen fits a view");
+    }
+}
+
+/// Works out what is on the bar.
+pub(super) fn view(shown: &Shown<'_>) -> View {
+    let deck = &shown.state.deck;
+    let mut row = Row { view: View::new(), x: 0 };
+    if deck.model == Model::A1990 {
+        row.add(ESCAPE, GROUP_GAP, Item::new(Role::Hold(Press::Key(Key(0x29))), None, "esc"));
+    }
+    let end = row.x.saturating_add(MIDDLE).saturating_add(GROUP_GAP);
+
+    if !note(&mut row, shown) {
+        match shown.screen {
+            Screen::Keys => function_row(&mut row, deck.media_row),
+            Screen::Menu => {
+                for &(screen, name, icon) in MENU {
+                    row.add(324, GAP, Item::new(Role::Go(screen), Some(icon), name));
+                }
+            }
+            Screen::Media => media_screen(&mut row),
+            Screen::Shortcuts => {
+                for &(name, icon, modifiers, key) in SHORTCUTS {
+                    let press = Press::Shortcut { modifiers, key: Key(key) };
+                    row.add(200, GAP, Item::new(Role::Once(press), Some(icon), name));
+                }
+            }
+            Screen::Timer => timer_screen(&mut row, shown),
+            Screen::Deck => deck_screen(&mut row, shown.state),
+            Screen::Battery => battery_screen(&mut row, deck.battery),
+        }
+    }
+
+    row.x = end;
+    let menu = if shown.screen == Screen::HOME {
+        Item::new(Role::Go(Screen::Menu), Some(Icon::Menu), "")
+    } else {
+        Item::new(Role::Go(Screen::HOME), None, "F-keys")
+    };
+    row.add(MENU_KEY, GAP, menu);
+    let rest = shown.length.saturating_sub(row.x);
+    row.add(rest, 0, status(shown.state));
+    row.view
+}
+
+fn function_row(row: &mut Row, as_media: bool) {
+    for (number, (icon, press)) in (0_u8..).zip(MEDIA_ROW) {
+        let key = Press::Key(Key(Key::F1.0.saturating_add(number)));
+        let item = if as_media {
+            Item::new(Role::Hold(press.unwrap_or(key)), Some(icon), "")
+        } else {
+            let text = written(format_args!("F{}", number.saturating_add(1)));
+            Item::new(Role::Hold(key), None, &text)
+        };
+        // Groups of four, as on a full keyboard, to find a key without looking.
+        row.add(KEY, if number % 4 == 3 { GROUP_GAP } else { GAP }, item);
+    }
+}
+
+fn media_screen(row: &mut Row) {
+    row.add(150, GAP, Item::new(media(MediaKey::PreviousTrack), Some(Icon::Previous), ""));
+    row.add(200, GAP, Item::new(media(MediaKey::PlayPause), Some(Icon::PlayPause), ""));
+    row.add(150, GROUP_GAP, Item::new(media(MediaKey::NextTrack), Some(Icon::Next), ""));
+    row.add(140, GAP, Item::new(media(MediaKey::Mute), Some(Icon::Mute), ""));
+    let volume = Role::Steps { down: MediaKey::VolumeDown, up: MediaKey::VolumeUp };
+    row.add(460, GROUP_GAP, Item::slider(volume, Icon::Quieter, Icon::Louder, None));
+    let screen = Role::Steps { down: MediaKey::BrightnessDown, up: MediaKey::BrightnessUp };
+    row.add(484, GAP, Item::slider(screen, Icon::ScreenDarker, Icon::ScreenBrighter, None));
+}
+
+fn timer_screen(row: &mut Row, shown: &Shown<'_>) {
+    let start = if shown.timer_runs {
+        Item::new(Role::TimerStartStop, Some(Icon::Pause), "")
+    } else {
+        Item::new(Role::TimerStartStop, Some(Icon::Start), "").on(BLUE)
+    };
+    row.add(160, GAP, start);
+    let seconds = shown.timer_left_ms.div_ceil(1_000);
+    let whole = u64::from(shown.timer_minutes).saturating_mul(60).max(1);
+    let percent = seconds.saturating_mul(100).checked_div(whole).unwrap_or(0);
+    let time = Item {
+        text: written(format_args!("{}:{:02}", seconds / 60, seconds % 60)),
+        ..Item::new(Role::Nothing, None, "")
+    };
+    row.add(1_096, GAP, time.filled(u8::try_from(percent).unwrap_or(100), [59, 95, 168]));
+    row.add(122, GAP, Item::new(Role::TimerShorter, None, "-5"));
+    row.add(122, GAP, Item::new(Role::TimerLonger, None, "+5"));
+    row.add(124, GAP, Item::new(Role::TimerReset, Some(Icon::Reset), ""));
+}
+
+fn deck_screen(row: &mut Row, state: &State) {
+    for (host, name, width, gap) in HOSTS {
+        let item = Item::new(Role::Use(host), Some(host_icon(host)), name);
+        let item = if state.deck.host == Some(host) {
+            item.chosen()
+        } else if state.deck.connected.contains(host) {
+            item
+        } else {
+            Item { ink: PALE_INK, ..item }
+        };
+        row.add(width, gap, item);
+    }
+    let light = Some(state.deck.key_light);
+    row.add(440, GROUP_GAP, Item::slider(Role::KeyLight, Icon::KeysDarker, Icon::KeysBrighter, light));
+    let light = Some(state.brightness);
+    row.add(440, GAP, Item::slider(Role::Brightness, Icon::ScreenDarker, Icon::ScreenBrighter, light));
+}
+
+fn battery_screen(row: &mut Row, battery: Option<Battery>) {
+    let Some(battery) = battery else {
+        row.add(MIDDLE, GAP, Item::note(Icon::Battery, format_args!("No battery")));
+        return;
+    };
+    let on_battery = battery.charge == Charge::Discharging;
+    let state = match battery.charge {
+        Charge::Discharging => "",
+        Charge::Charging => ", charging",
+        Charge::NearlyFull => ", nearly full",
+        Charge::Full => ", full",
+        Charge::Paused => ", charging paused",
+        Charge::Fault => ", can't charge",
+    };
+    let icon = if on_battery { Icon::Battery } else { Icon::Charging };
+    let charge = Item::note(icon, format_args!("{}{state}", Percent(battery.percent)));
+    row.add(760, GROUP_GAP, charge.left().filled(battery.percent.unwrap_or(0), battery_colour(&battery)));
+
+    let plain = |text: Arguments<'_>| Item { text: written(text), ..Item::new(Role::Nothing, None, "") };
+    let time = match (battery.charge, battery.minutes) {
+        (Charge::Discharging, Some(minutes)) => plain(format_args!("About {} left", Duration(minutes))),
+        (Charge::Charging | Charge::NearlyFull, Some(minutes)) => {
+            plain(format_args!("Full in {}", Duration(minutes)))
+        }
+        (Charge::Discharging | Charge::Charging | Charge::NearlyFull, None) => {
+            plain(format_args!("Time not known"))
+        }
+        (Charge::Full | Charge::Paused | Charge::Fault, _) => plain(format_args!("Not charging")),
+    };
+    row.add(350, GAP, time);
+    let direction = match battery.current_ma {
+        1.. => " in",
+        0 => "",
+        ..0 => " out",
+    };
+    row.add(230, GAP, plain(format_args!("{} W{direction}", state::watts(&battery))));
+    let supply = if on_battery {
+        plain(format_args!("{} V battery", Volts(battery.voltage_mv)))
+    } else {
+        plain(format_args!("{} V charger", Volts(battery.input_mv)))
+    };
+    row.add(276, GAP, supply);
+}
+
+/// Fills the middle with a note, if there is something to say. The most important one wins.
+fn note(row: &mut Row, shown: &Shown<'_>) -> bool {
+    let battery = shown.state.deck.battery;
+    let percent = battery.and_then(|battery| battery.percent);
+    if let Some(code) = shown.state.pairing {
+        let (first, second) = (code / 1_000 % 1_000, code % 1_000);
+        let question = format_args!("Does the computer show {first:03} {second:03}?");
+        row.add(1_240, GAP, Item::note(Icon::Bluetooth, question));
+        row.add(200, GAP, Item::new(Role::Pair(true), None, "Yes, pair").on(BLUE));
+        row.add(200, GAP, Item::new(Role::Pair(false), None, "No"));
+        return true;
+    }
+    if let Some(percent) = shown.state.updating {
+        let text = format_args!("Updating, {percent}%. Keep the deck switched on");
+        row.add(MIDDLE, GAP, Item::note(Icon::Download, text).left().filled(percent, BLUE));
+        return true;
+    }
+    let item = match (shown.note, battery) {
+        (Some(Note::TimeUp), _) => {
+            Item::new(Role::Dismiss, Some(Icon::Clock), "Time is up. Tap to close").on(BLUE)
+        }
+        (Some(Note::LowBattery), _) => {
+            let text = format_args!("Battery at {}. Plug in any of the four ports", Percent(percent));
+            Item { role: Role::Dismiss, ..Item::note(Icon::Battery, text).on(RED) }
+        }
+        (Some(Note::PluggedIn), Some(battery)) => plugged_in(&battery),
+        (Some(Note::PluggedIn), None) | (None, _) => return false,
+    };
+    row.add(MIDDLE, GAP, item);
+    true
+}
+
+/// The note for a charger that was just plugged in.
+fn plugged_in(battery: &Battery) -> Item {
+    let percent = Percent(battery.percent);
+    let note = |text: Arguments<'_>| Item::note(Icon::Charging, text);
+    let item = match (battery.charge, battery.minutes) {
+        (Charge::Charging | Charge::NearlyFull, Some(minutes)) => {
+            note(format_args!("Charging, {percent}. Full in {}", Duration(minutes)))
+        }
+        (Charge::Charging | Charge::NearlyFull, None) => note(format_args!("Charging, {percent}")),
+        (Charge::Fault, _) => note(format_args!("Charger found, but the battery can't be charged")),
+        (Charge::Full, _) => note(format_args!("Plugged in, battery full")),
+        (Charge::Paused | Charge::Discharging, _) => {
+            note(format_args!("Plugged in, {percent}, not charging"))
+        }
+    };
+    item.left().filled(battery.percent.unwrap_or(0), battery_colour(battery))
+}
+
+/// The right end: the battery, or the layer or lock that changes what the keys do.
+fn status(state: &State) -> Item {
+    let battery = state.deck.battery;
+    let icon = if state::plugged_in(battery) { Some(Icon::Charging) } else { state.deck.host.map(host_icon) };
+    let role = Role::Go(Screen::Battery);
+    let sign = match state.layer {
+        Layer::Numbers => "NUM",
+        Layer::Navigation => "NAV",
+        Layer::Base if state.deck.caps_lock => "CAPS",
+        Layer::Base => {
+            let percent = battery.and_then(|battery| battery.percent);
+            let text = written(format_args!("{}", Percent(percent)));
+            let colour = battery.as_ref().map_or(LEVEL, battery_colour);
+            return Item::new(role, icon, &text).on(PANEL).filled(percent.unwrap_or(0), colour);
+        }
+    };
+    Item::new(role, icon, sign).chosen()
+}
+
+fn battery_colour(battery: &Battery) -> Colour {
+    match battery.charge {
+        Charge::Fault => RED,
+        Charge::Discharging if state::is_low(Some(*battery)) => RED,
+        Charge::Discharging | Charge::Paused => LEVEL,
+        Charge::Charging | Charge::NearlyFull | Charge::Full => GREEN,
+    }
+}
+
+const fn host_icon(host: Host) -> Icon {
+    match host {
+        Host::Usb => Icon::Cable,
+        Host::Dongle => Icon::Radio,
+        Host::Bluetooth => Icon::Bluetooth,
+    }
+}
+
+/// A level of 0 to 255 in percent.
+fn percent_of(level: u8) -> u8 {
+    u8::try_from(u16::from(level).saturating_mul(100).saturating_add(127) / 255).unwrap_or(100)
+}
+
+/// Writes a text. What does not fit is left out.
+fn written(text: Arguments<'_>) -> Text {
+    let mut result = Text::new();
+    let written = result.write_fmt(text);
+    debug_assert!(written.is_ok(), "every text of the bar fits");
+    result
+}
+
+/// A charge that may not be known.
+struct Percent(Option<u8>);
+
+impl core::fmt::Display for Percent {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some(percent) => write!(f, "{percent}%"),
+            None => f.write_str("--%"),
+        }
+    }
+}
+
+/// Minutes, for reading. Many hours are never exact, so those go without minutes.
+struct Duration(u16);
+
+impl core::fmt::Display for Duration {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match (self.0 / 60, self.0 % 60) {
+            (0, minutes) => write!(f, "{minutes} min"),
+            (hours @ 10.., _) | (hours, 0) => write!(f, "{hours} h"),
+            (hours, minutes) => write!(f, "{hours} h {minutes} min"),
+        }
+    }
+}
+
+/// Millivolts as volts with one decimal, or none if that is a zero.
+struct Volts(u16);
+
+impl core::fmt::Display for Volts {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let tenths = self.0.saturating_add(50) / 100;
+        match tenths % 10 {
+            0 => write!(f, "{}", tenths / 10),
+            rest => write!(f, "{}.{rest}", tenths / 10),
+        }
+    }
+}

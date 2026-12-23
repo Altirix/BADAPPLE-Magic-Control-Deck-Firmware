@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod applespi;
+pub mod bar;
 pub mod battery;
 pub mod bq25792;
 pub mod ch224q;
