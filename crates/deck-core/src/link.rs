@@ -12,12 +12,16 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     deck::{Battery, Host, Hosts},
-    keyboard::{Key, hid::MediaKey, keymap::Command},
+    keyboard::{
+        Key,
+        hid::MediaKey,
+        keymap::{Command, Layer},
+    },
     selftest::{Model, Outcome},
 };
 
 /// Raise this with every change to the messages. Two sides that differ say so and don't go on.
-pub const PROTOCOL: u8 = 2;
+pub const PROTOCOL: u8 = 3;
 /// The link's speed.
 pub const BAUD: u32 = 460_800;
 /// Longest encoded frame, with its zero.
@@ -32,6 +36,8 @@ const CRC: Crc<u16, Table<1>> = Crc::<u16, Table<1>>::new(&CRC_16_IBM_SDLC);
 pub struct DeckState {
     /// Which bar it is. An A1990's needs an Escape key: the keyboard has none.
     pub model: Model,
+    /// The keyboard layer that is on.
+    pub layer: Layer,
     /// The function row is media keys now, and not F1 to F12. Either way the bar sends the F-key.
     pub media_row: bool,
     /// The computer's caps lock is on.

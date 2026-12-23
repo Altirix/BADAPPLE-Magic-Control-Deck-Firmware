@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{deck::Host, keyboard::keymap::Options, pointer::Speed};
 
 /// Raise this with every change to [`Settings`]. Settings of another version are dropped for the defaults.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 /// The settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
