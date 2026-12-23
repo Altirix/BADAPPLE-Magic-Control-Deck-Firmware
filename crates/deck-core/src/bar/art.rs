@@ -1,4 +1,4 @@
-//! The Touch Bar's letters and icons. Made by `tools/make_bar_art.py`: change that, not this.
+//! The Touch Bar's letters, icons and glass. Made by `tools/make_bar_art.py`: change that, not this.
 //!
 //! The letters are drawn from the font Inter, whose licence is in `OFL.txt`.
 
@@ -14,8 +14,16 @@ pub(super) struct Art {
     pub(super) advance: u16,
 }
 
-/// How much of each pixel is covered, 0 to 255, row by row.
+/// How much of each pixel is covered, 0 to 255, column by column.
 pub(super) const PIXELS: &[u8] = include_bytes!("art.bin");
+
+/// The end of a piece of glass, column by column, and after it one column of its straight part. Two bytes a pixel:
+/// how much is covered, and the light on its edge.
+pub(super) const PILL: &[u8] = include_bytes!("pill.bin");
+
+/// The end of the lens in the same way, from the start of its shadow. Five bytes a pixel: how much is covered, the
+/// light, the shadow, and how far it bends along and across the bar, in eighths of a pixel.
+pub(super) const LENS: &[u8] = include_bytes!("lens.bin");
 
 /// The printable ASCII characters, from the space on.
 pub(super) const LETTERS: [Art; 95] = [
@@ -189,40 +197,40 @@ pub enum Icon {
 impl Icon {
     pub(super) const fn art(self) -> Art {
         match self {
-            Self::ScreenDarker => Art { start: 24_989, left: 5, top: 18, width: 24, height: 24, advance: 34 },
+            Self::ScreenDarker => Art { start: 24_989, left: 5, top: 19, width: 22, height: 22, advance: 32 },
             Self::ScreenBrighter => {
-                Art { start: 25_565, left: 1, top: 14, width: 32, height: 32, advance: 34 }
+                Art { start: 25_473, left: 1, top: 15, width: 30, height: 30, advance: 32 }
             }
-            Self::Windows => Art { start: 26_589, left: 2, top: 18, width: 30, height: 24, advance: 34 },
-            Self::Search => Art { start: 27_309, left: 4, top: 17, width: 28, height: 28, advance: 34 },
-            Self::KeysDarker => Art { start: 28_093, left: 4, top: 28, width: 26, height: 12, advance: 34 },
-            Self::KeysBrighter => Art { start: 28_405, left: 4, top: 21, width: 26, height: 19, advance: 34 },
-            Self::Previous => Art { start: 28_899, left: 2, top: 18, width: 27, height: 24, advance: 34 },
-            Self::PlayPause => Art { start: 29_547, left: 4, top: 18, width: 28, height: 24, advance: 34 },
-            Self::Next => Art { start: 30_219, left: 5, top: 18, width: 27, height: 24, advance: 34 },
-            Self::Mute => Art { start: 30_867, left: 4, top: 18, width: 29, height: 24, advance: 34 },
-            Self::Quieter => Art { start: 31_563, left: 4, top: 18, width: 23, height: 24, advance: 34 },
-            Self::Louder => Art { start: 32_115, left: 2, top: 18, width: 29, height: 24, advance: 34 },
-            Self::Menu => Art { start: 32_811, left: 4, top: 17, width: 26, height: 26, advance: 34 },
-            Self::Snip => Art { start: 33_487, left: 4, top: 17, width: 26, height: 26, advance: 34 },
-            Self::Clipboard => Art { start: 34_163, left: 5, top: 15, width: 24, height: 30, advance: 34 },
-            Self::Emoji => Art { start: 34_883, left: 2, top: 15, width: 30, height: 30, advance: 34 },
-            Self::Desktop => Art { start: 35_783, left: 2, top: 17, width: 30, height: 26, advance: 34 },
-            Self::Microphone => Art { start: 36_563, left: 2, top: 15, width: 30, height: 30, advance: 34 },
-            Self::Lock => Art { start: 37_463, left: 7, top: 15, width: 20, height: 30, advance: 34 },
-            Self::Tasks => Art { start: 38_063, left: 1, top: 17, width: 32, height: 26, advance: 34 },
-            Self::Clock => Art { start: 38_895, left: 2, top: 15, width: 30, height: 30, advance: 34 },
-            Self::Deck => Art { start: 39_795, left: 2, top: 20, width: 30, height: 20, advance: 34 },
-            Self::Note => Art { start: 40_395, left: 2, top: 15, width: 28, height: 30, advance: 34 },
-            Self::Cable => Art { start: 41_235, left: 8, top: 15, width: 18, height: 30, advance: 34 },
-            Self::Radio => Art { start: 41_775, left: 2, top: 19, width: 30, height: 26, advance: 34 },
-            Self::Bluetooth => Art { start: 42_555, left: 8, top: 14, width: 18, height: 32, advance: 34 },
-            Self::Charging => Art { start: 43_131, left: 5, top: 14, width: 22, height: 32, advance: 34 },
-            Self::Battery => Art { start: 43_835, left: 1, top: 22, width: 32, height: 16, advance: 34 },
-            Self::Start => Art { start: 44_347, left: 8, top: 17, width: 21, height: 26, advance: 34 },
-            Self::Pause => Art { start: 44_893, left: 9, top: 18, width: 16, height: 24, advance: 34 },
-            Self::Reset => Art { start: 45_277, left: 4, top: 15, width: 26, height: 28, advance: 34 },
-            Self::Download => Art { start: 46_005, left: 4, top: 15, width: 26, height: 30, advance: 34 },
+            Self::Windows => Art { start: 26_373, left: 2, top: 19, width: 28, height: 22, advance: 32 },
+            Self::Search => Art { start: 26_989, left: 4, top: 18, width: 26, height: 26, advance: 32 },
+            Self::KeysDarker => Art { start: 27_665, left: 4, top: 28, width: 24, height: 12, advance: 32 },
+            Self::KeysBrighter => Art { start: 27_953, left: 4, top: 22, width: 24, height: 18, advance: 32 },
+            Self::Previous => Art { start: 28_385, left: 2, top: 19, width: 25, height: 22, advance: 32 },
+            Self::PlayPause => Art { start: 28_935, left: 4, top: 19, width: 26, height: 22, advance: 32 },
+            Self::Next => Art { start: 29_507, left: 5, top: 19, width: 25, height: 22, advance: 32 },
+            Self::Mute => Art { start: 30_057, left: 4, top: 19, width: 27, height: 22, advance: 32 },
+            Self::Quieter => Art { start: 30_651, left: 4, top: 19, width: 22, height: 22, advance: 32 },
+            Self::Louder => Art { start: 31_135, left: 2, top: 19, width: 27, height: 22, advance: 32 },
+            Self::Menu => Art { start: 31_729, left: 4, top: 18, width: 24, height: 24, advance: 32 },
+            Self::Snip => Art { start: 32_305, left: 4, top: 18, width: 24, height: 24, advance: 32 },
+            Self::Clipboard => Art { start: 32_881, left: 5, top: 16, width: 22, height: 28, advance: 32 },
+            Self::Emoji => Art { start: 33_497, left: 2, top: 16, width: 28, height: 28, advance: 32 },
+            Self::Desktop => Art { start: 34_281, left: 2, top: 18, width: 28, height: 24, advance: 32 },
+            Self::Microphone => Art { start: 34_953, left: 2, top: 16, width: 28, height: 28, advance: 32 },
+            Self::Lock => Art { start: 35_737, left: 6, top: 16, width: 20, height: 28, advance: 32 },
+            Self::Tasks => Art { start: 36_297, left: 1, top: 18, width: 30, height: 24, advance: 32 },
+            Self::Clock => Art { start: 37_017, left: 2, top: 16, width: 28, height: 28, advance: 32 },
+            Self::Deck => Art { start: 37_801, left: 2, top: 20, width: 28, height: 20, advance: 32 },
+            Self::Note => Art { start: 38_361, left: 2, top: 16, width: 26, height: 28, advance: 32 },
+            Self::Cable => Art { start: 39_089, left: 8, top: 16, width: 16, height: 28, advance: 32 },
+            Self::Radio => Art { start: 39_537, left: 2, top: 20, width: 28, height: 24, advance: 32 },
+            Self::Bluetooth => Art { start: 40_209, left: 8, top: 15, width: 16, height: 30, advance: 32 },
+            Self::Charging => Art { start: 40_689, left: 5, top: 15, width: 21, height: 30, advance: 32 },
+            Self::Battery => Art { start: 41_319, left: 1, top: 23, width: 30, height: 14, advance: 32 },
+            Self::Start => Art { start: 41_739, left: 8, top: 18, width: 19, height: 24, advance: 32 },
+            Self::Pause => Art { start: 42_195, left: 9, top: 19, width: 14, height: 22, advance: 32 },
+            Self::Reset => Art { start: 42_503, left: 4, top: 16, width: 24, height: 27, advance: 32 },
+            Self::Download => Art { start: 43_151, left: 4, top: 16, width: 24, height: 28, advance: 32 },
         }
     }
 }

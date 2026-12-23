@@ -9,6 +9,7 @@
 
 mod art;
 mod draw;
+mod motion;
 pub mod screens;
 pub mod state;
 
@@ -17,7 +18,7 @@ use core::ops::Range;
 use heapless::Deque;
 
 pub use art::Icon;
-pub use draw::Colour;
+pub use draw::{Colour, Column};
 
 pub use crate::touch::{Contact, Phase};
 
@@ -26,7 +27,8 @@ use crate::{
     link::{DeckState, Press},
     panel::Frame,
 };
-use screens::{Item, Note, Role, Screen, View};
+use motion::{Motion, Scene, Touched};
+use screens::{Item, Note, Role, Screen, View, level_at};
 use state::State;
 
 /// Pixels across the bar's short side.
@@ -50,13 +52,13 @@ const BUSY: usize = 8;
 
 /// Where the picture goes.
 pub trait Canvas {
-    /// Sets one pixel. The bar only gives places inside its length and [`HEIGHT`].
-    fn set(&mut self, x: u16, y: u16, colour: Colour);
+    /// Sets one column of pixels. The bar only gives those inside its length.
+    fn column(&mut self, x: u16, column: &Column);
 }
 
 impl Canvas for Frame {
-    fn set(&mut self, x: u16, y: u16, colour: Colour) {
-        Self::set(self, x, y, colour);
+    fn column(&mut self, x: u16, column: &Column) {
+        Self::column(self, x, column);
     }
 }
 
@@ -89,6 +91,8 @@ struct Finger {
     /// What it came down on.
     role: Role,
     place: (u16, u16),
+    /// Where it is now.
+    x: u16,
     /// Where a slider last made a step.
     anchor: u16,
 }
@@ -126,7 +130,8 @@ pub struct Bar {
     charger_note_until: u64,
     /// The last touch or key.
     used: u64,
-    drawn: Option<View>,
+    motion: Motion,
+    drawn: Option<Scene>,
     waiting: Deque<Action, WAITING>,
     /// When the last change of what is held went out.
     sent: Option<u64>,
@@ -146,6 +151,7 @@ impl Bar {
             low_dismissed: false,
             charger_note_until: 0,
             used: 0,
+            motion: Motion::default(),
             drawn: None,
             waiting: Deque::new(),
             sent: None,
@@ -245,12 +251,15 @@ impl Bar {
     pub fn draw(&mut self, canvas: &mut impl Canvas, now: u64) -> Option<Range<u16>> {
         self.tick(now);
         let view = self.view(now);
+        let touched =
+            self.finger.map(|finger| Touched { role: finger.role, place: finger.place, x: finger.x });
+        let scene = self.motion.scene(view, touched, now);
         let changed = match &self.drawn {
-            Some(drawn) => difference(drawn, &view)?,
+            Some(drawn) => scene.difference(drawn, self.length)?,
             None => 0..self.length,
         };
-        draw::paint(canvas, &view, changed.clone());
-        self.drawn = Some(view);
+        draw::paint(canvas, &scene, changed.clone(), self.length);
+        self.drawn = Some(scene);
         Some(changed)
     }
 
@@ -280,7 +289,7 @@ impl Bar {
     }
 
     fn view(&self, now: u64) -> View {
-        let mut view = screens::view(&screens::Shown {
+        screens::view(&screens::Shown {
             length: self.length,
             state: &self.state,
             screen: self.screen,
@@ -288,21 +297,15 @@ impl Bar {
             timer_minutes: self.timer.minutes,
             timer_left_ms: self.timer.left_ms(now),
             timer_runs: self.timer.ends.is_some(),
-        });
-        if let Some(finger) = self.finger {
-            for item in &mut view {
-                item.held = item.place() == finger.place && item.role == finger.role;
-            }
-        }
-        view
+        })
     }
 
     fn down(&mut self, contact: Contact, now: u64) {
         self.tick(now);
         let view = self.view(now);
         let Some(item) = nearest(&view, contact.x) else { return };
-        self.finger =
-            Some(Finger { id: contact.id, role: item.role, place: item.place(), anchor: contact.x });
+        let (x, anchor) = (contact.x, contact.x);
+        self.finger = Some(Finger { id: contact.id, role: item.role, place: item.place(), x, anchor });
         if let Role::Hold(press) = item.role {
             self.send(Action::Held(Some(press)));
         }
@@ -311,6 +314,8 @@ impl Bar {
 
     fn slide(&mut self, contact: Contact) {
         let Some(mut finger) = self.finger.filter(|finger| finger.id == contact.id) else { return };
+        finger.x = contact.x;
+        self.finger = Some(finger);
         match finger.role {
             Role::KeyLight => {
                 let level = level_at(finger.place, contact.x);
@@ -426,21 +431,5 @@ fn nearest(view: &View, x: u16) -> Option<&Item> {
     view.iter().min_by_key(|item| {
         let (start, end) = item.place();
         start.saturating_sub(x).max(x.saturating_add(1).saturating_sub(end))
-    })
-}
-
-/// A slider's level, 0 to 255.
-fn level_at((start, end): (u16, u16), x: u16) -> u8 {
-    let last = u32::from(end.saturating_sub(start)).saturating_sub(1).max(1);
-    let level = u32::from(x.saturating_sub(start)).saturating_mul(255).checked_div(last).unwrap_or(0);
-    u8::try_from(level).unwrap_or(u8::MAX)
-}
-
-/// The part of the bar in which two views differ.
-fn difference(old: &View, new: &View) -> Option<Range<u16>> {
-    let gone = old.iter().filter(|item| !new.contains(item));
-    let come = new.iter().filter(|item| !old.contains(item));
-    gone.chain(come).map(Item::place).fold(None, |range: Option<Range<u16>>, (start, end)| {
-        Some(range.map_or(start..end, |range| range.start.min(start)..range.end.max(end)))
     })
 }

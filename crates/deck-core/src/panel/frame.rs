@@ -17,6 +17,8 @@ pub const HEAD_WORDS: usize = 8;
 pub const MAX_TAIL_WORDS: usize = 12;
 
 const WORDS: usize = (LINE_PACKET * 2_170).div_ceil(4);
+/// Pixels across, as a length.
+const WIDTH_PIXELS: usize = LINE_BYTES / 3;
 const _: () =
     assert!(MAX_LENGTH == 2_170 && WIDTH == 60 && LINE_BYTES == 180, "change the sizes here as well");
 /// The first pixel's place in a packet.
@@ -98,6 +100,36 @@ impl Frame {
             for (at, byte) in (place..).zip(colour) {
                 self.put(at, byte);
             }
+        }
+    }
+
+    /// Sets a whole column of pixels, from the top down. Much faster than one by one. One outside the bar is ignored.
+    pub fn column(&mut self, x: u16, column: &[[u8; 3]; WIDTH_PIXELS]) {
+        // The place of the pixel that comes first in the packet.
+        let top = if self.shape.flip_y { WIDTH.saturating_sub(1) } else { 0 };
+        let Some(place) = self.place(x, top) else { return };
+        let mut bytes = [0; LINE_BYTES];
+        let places = bytes.as_chunks_mut().0;
+        if self.shape.flip_y {
+            places.iter_mut().zip(column.iter().rev()).for_each(|(to, colour)| *to = *colour);
+        } else {
+            places.iter_mut().zip(column).for_each(|(to, colour)| *to = *colour);
+        }
+        // The packets do not start at whole words, so every word is put together from two.
+        let shift = u32::try_from(place % 4).unwrap_or(0).saturating_mul(8);
+        let Some(words) = self.words.get_mut(place / 4..) else { return };
+        let mut left_over = u64::from(words.first().copied().unwrap_or(0)) & low_bits(shift);
+        let mut words = words.iter_mut();
+        // In this order: the other way round, the end of the bytes would swallow a word.
+        for (four, word) in bytes.as_chunks().0.iter().zip(words.by_ref()) {
+            let both = left_over | (u64::from(u32::from_le_bytes(*four)) << shift);
+            let [low, high] = halves(both);
+            *word = low;
+            left_over = u64::from(high);
+        }
+        if let Some(word) = words.next() {
+            let [kept, _] = halves(u64::from(*word) & !low_bits(shift) | left_over);
+            *word = kept;
         }
     }
 
@@ -204,6 +236,17 @@ impl Frame {
             *word = u32::from_le_bytes(bytes);
         }
     }
+}
+
+/// As many ones from the low end. For 0 to 63.
+const fn low_bits(count: u32) -> u64 {
+    (1_u64 << count).wrapping_sub(1)
+}
+
+/// The low and the high word.
+fn halves(value: u64) -> [u32; 2] {
+    let half = |value: u64| u32::try_from(value & low_bits(32)).unwrap_or(0);
+    [half(value), half(value >> 32_u32)]
 }
 
 fn byte(words: &[u32], at: usize) -> u8 {

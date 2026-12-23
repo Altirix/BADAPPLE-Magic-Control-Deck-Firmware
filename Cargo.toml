@@ -122,3 +122,10 @@ debug = 2
 lto = "fat"
 opt-level = "s"
 overflow-checks = true
+
+# These draw the Touch Bar's picture, up to 60 times a second.
+[profile.release.package.deck-core]
+opt-level = 3
+
+[profile.release.package.fw-touchbar]
+opt-level = 3
