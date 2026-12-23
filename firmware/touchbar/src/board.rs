@@ -5,10 +5,14 @@
 use embassy_rp::{
     Peri, Peripherals, bind_interrupts,
     config::Config,
-    gpio::{Drive, Input, Level, Output, Pull},
+    dma,
+    gpio::{Drive, Flex, Input, Level, Output, Pull, SlewRate},
     i2c::{self, I2c},
     pac::{self, pads::vals::VoltageSelect},
-    peripherals::{self, I2C0, UART1},
+    peripherals::{self, DMA_CH0, DMA_CH1, DMA_CH2, I2C0, PIO0, UART1},
+    pio::{self, Pio},
+    pio_programs::spi::Spi,
+    spi,
     uart::{self, BufferedUart},
 };
 use static_cell::StaticCell;
@@ -19,8 +23,28 @@ bind_interrupts!(
     struct Irqs {
         UART1_IRQ => uart::BufferedInterruptHandler<UART1>;
         I2C0_IRQ => i2c::InterruptHandler<I2C0>;
+        PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
+        DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>,
+            dma::InterruptHandler<DMA_CH2>;
     }
 );
+
+/// The touch panel's clock. Linux runs the same controller at 11.5 MHz.
+const TOUCH_CLOCK: u32 = 8_000_000;
+
+// The display's lanes by number, for the change between low-power and high-speed mode: it takes less time than the
+// pin drivers do. `cargo test` checks these too.
+
+/// `DSI_LP_CLK`, as a bit of the GPIO registers.
+pub(crate) const CLOCK_LOW: u32 = 1 << 9;
+/// `DSI_LP_D0P`.
+pub(crate) const POSITIVE_LOW: u32 = 1 << 10;
+/// `DSI_LP_D0N`.
+pub(crate) const NEGATIVE_LOW: u32 = 1 << 11;
+/// `DSI_HS_CLKP` and `DSI_HS_CLKN`.
+pub(crate) const CLOCK_HIGH: [usize; 2] = [12, 13];
+/// `DSI_HS_D0P` and `DSI_HS_D0N`.
+pub(crate) const DATA_HIGH: [usize; 2] = [14, 15];
 
 /// Writes the struct and the way to fill it from one table.
 macro_rules! pins {
@@ -77,6 +101,8 @@ pub struct Board {
     pub panel_bus: I2c<'static, I2C0, i2c::Async>,
     /// The display's pins.
     pub display: DisplayPort,
+    /// The touch panel, in reset.
+    pub touch: TouchPort,
     /// Goes to the touch panel, and nowhere else.
     pub touch_detect: Peri<'static, peripherals::PIN_29>,
     /// Held at their levels for as long as the program runs.
@@ -90,18 +116,30 @@ pub struct DisplayPort {
     /// The tearing signal: a pulse for each refresh.
     pub(crate) tearing: Input<'static>,
     /// Both wires of the clock lane. Low-power mode has no clock: it stays high.
-    pub(crate) _clock: Output<'static>,
+    pub(crate) clock: Output<'static>,
+    /// The high-speed drivers. They share the lanes with the low-power ones and float until they are needed.
+    pub(crate) high_speed: [Flex<'static>; 4],
+    /// Feeds the high-speed serialiser.
+    pub(crate) channel: dma::Channel<'static>,
     pub(crate) positive: Output<'static>,
     pub(crate) negative: Output<'static>,
 }
 
+/// The touch panel's pins.
+#[expect(missing_debug_implementations, reason = "holds pins, which have no state to print")]
+pub struct TouchPort {
+    pub(crate) spi: Spi<'static, PIO0, 0, spi::Async>,
+    pub(crate) select_l: Output<'static>,
+    pub(crate) reset_l: Output<'static>,
+    pub(crate) clock_reset_l: Output<'static>,
+    pub(crate) int_l: Input<'static>,
+}
+
 struct Held {
-    /// The touch panel stays in reset until there is a driver for it.
-    _touch_reset_l: Output<'static>,
     /// Low is "open": the Touch Bar is on.
     _lid_open_l: Output<'static>,
-    /// The high-speed drivers share the lanes with the low-power ones and must not load them.
-    _high_speed: [Input<'static>; 4],
+    /// The write protection of the touch panel's memory, pulled up on the board: it stays on.
+    _touch_rom_protect: Input<'static>,
 }
 
 /// Starts the chip.
@@ -138,26 +176,55 @@ pub fn start() -> Board {
         pin.set_drive_strength(Drive::_12mA);
         pin
     };
+    let high_speed = |mut pin: Flex<'static>| {
+        pin.set_drive_strength(Drive::_12mA);
+        pin.set_slew_rate(SlewRate::Fast);
+        pin
+    };
+
+    let mut pio = Pio::new(p.PIO0, Irqs);
+    // Mode 0, as in Linux.
+    let mut spi_config = spi::Config::default();
+    spi_config.frequency = TOUCH_CLOCK;
+    let touch_spi = Spi::new(
+        &mut pio.common,
+        pio.sm0,
+        pins.touch_clock,
+        pins.touch_mosi,
+        pins.touch_miso,
+        p.DMA_CH1,
+        p.DMA_CH2,
+        Irqs,
+        spi_config,
+    );
     Board {
         link,
         panel_bus,
         display: DisplayPort {
             reset_l: Output::new(pins.display_reset_l, Level::Low),
             tearing: Input::new(pins.display_tearing, Pull::None),
-            _clock: lane(Output::new(pins.dsi_low_clock, Level::High)),
+            clock: lane(Output::new(pins.dsi_low_clock, Level::High)),
             positive: lane(Output::new(pins.dsi_low_positive, Level::High)),
             negative: lane(Output::new(pins.dsi_low_negative, Level::High)),
+            high_speed: [
+                high_speed(Flex::new(pins.dsi_high_clock_positive)),
+                high_speed(Flex::new(pins.dsi_high_clock_negative)),
+                high_speed(Flex::new(pins.dsi_high_positive)),
+                high_speed(Flex::new(pins.dsi_high_negative)),
+            ],
+            channel: dma::Channel::new(p.DMA_CH0, Irqs),
+        },
+        touch: TouchPort {
+            spi: touch_spi,
+            select_l: Output::new(pins.touch_select_l, Level::High),
+            reset_l: Output::new(pins.touch_reset_l, Level::Low),
+            clock_reset_l: Output::new(pins.touch_clock_reset_l, Level::Low),
+            int_l: Input::new(pins.touch_int_l, Pull::None),
         },
         touch_detect: pins.touch_detect,
         _held: Held {
-            _touch_reset_l: Output::new(pins.touch_reset_l, Level::Low),
             _lid_open_l: Output::new(pins.lid_open_l, Level::Low),
-            _high_speed: [
-                Input::new(pins.dsi_high_clock_positive, Pull::None),
-                Input::new(pins.dsi_high_clock_negative, Pull::None),
-                Input::new(pins.dsi_high_positive, Pull::None),
-                Input::new(pins.dsi_high_negative, Pull::None),
-            ],
+            _touch_rom_protect: Input::new(pins.touch_rom_protect, Pull::None),
         },
     }
 }

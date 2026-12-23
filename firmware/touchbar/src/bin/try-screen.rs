@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use deck_core::test_card::Card;
+use deck_core::{panel::Shape, selftest::Model, test_card::Card};
 use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
@@ -14,9 +14,15 @@ use panic_probe as _;
 async fn main(spawner: Spawner) {
     let _: Spawner = spawner;
     let board = board::start();
-    let mut display = Display::start(board.display).await;
+    let mut display = Display::start(board.display, Shape::of(Model::A1990)).await;
     let refreshes = display.refreshes(Duration::from_secs(1)).await;
     defmt::info!("the display refreshes {} times a second: 0 means it did not start", refreshes);
+    defmt::info!(
+        "showing thirds, red on the left, in low-power mode: if only this one shows, high speed is at fault"
+    );
+    Card::Thirds.draw(display.frame());
+    display.update_slowly().await;
+    Timer::after_secs(4).await;
     loop {
         for card in Card::ALL {
             defmt::info!("showing {}", card);

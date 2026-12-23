@@ -5,6 +5,8 @@
 
 use deck_core::{
     link::{FromTouchBar, Link, PROTOCOL, ToTouchBar},
+    panel::Shape,
+    selftest::Model,
     test_card::Card,
 };
 use defmt_rtt as _;
@@ -22,12 +24,12 @@ type ToCore = Link<BufferedUart, FromTouchBar, ToTouchBar>;
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    // One loop does it all for now. The touch panel and the high-speed display will be tasks of their own.
+    // One loop does it all until the bar has a layout. Then the touch panel gets a task of its own.
     let _: Spawner = spawner;
     let mut board = board::start();
     defmt::info!("touch bar {}", env!("CARGO_PKG_VERSION"));
 
-    let mut display = Display::start(board.display).await;
+    let mut display = Display::start(board.display, Shape::of(Model::A1990)).await;
     let results = checks::run(&mut board.panel_bus, &mut display, board.touch_detect).await;
     for (check, outcome) in results {
         defmt::info!("{}: {}", check, outcome);
@@ -62,8 +64,15 @@ async fn answer(link: &mut ToCore, display: &mut Display, results: &Results) -> 
             display.brightness(level);
             Ok(())
         }
-        // For the bar's layout, once there is one.
-        ToTouchBar::State(_) => Ok(()),
+        // The rest is for the bar's layout, once there is one.
+        ToTouchBar::State(state) => {
+            let shape = Shape::of(state.model);
+            if display.frame().length() != shape.length {
+                display.reshape(shape);
+                display.show(Card::Thirds).await;
+            }
+            Ok(())
+        }
         ToTouchBar::SelfTest => {
             for &(check, outcome) in results {
                 link.send(FromTouchBar::Check { check, outcome }).await?;
