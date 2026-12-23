@@ -6,10 +6,16 @@ use deck_core::selftest::{Outcome, Reason, Tally};
 use defmt::{error, info};
 use defmt_rtt as _;
 use embassy_executor::Spawner;
-use embassy_nrf::{pac, radio::ieee802154::Radio};
+use embassy_nrf::{bind_interrupts, pac, peripherals, radio::ieee802154::Radio};
 use fw_dongle::board::{Board, Irqs};
 use fw_nrf::{Supply, checks, radio};
 use panic_probe as _;
+
+bind_interrupts!(
+    struct RadioIrqs {
+        RADIO => embassy_nrf::radio::InterruptHandler<peripherals::RADIO>;
+    }
+);
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
@@ -35,7 +41,7 @@ async fn main(spawner: Spawner) {
     }
 
     info!("waiting for the core's radio test");
-    let mut transceiver = Radio::new(board.radio, Irqs);
+    let mut transceiver = Radio::new(board.radio, RadioIrqs);
     loop {
         let quality = radio::answer(&mut transceiver).await;
         board.led.toggle();

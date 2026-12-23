@@ -14,6 +14,7 @@ use deck_core::{
     deck::{Host, Input, Pairing},
     keyboard::hid::MediaKey,
     outbox::Report,
+    radio,
 };
 use embassy_futures::{
     join::join4,
@@ -63,8 +64,6 @@ const PAIRING_TIME: Duration = Duration::from_secs(90);
 const PROOF_TIME: Duration = Duration::from_secs(10);
 /// How often the deck shows itself. More often finds the computer sooner and takes more of the battery.
 const ADVERTISING_INTERVAL: Duration = Duration::from_millis(100);
-/// The company id for tests, and what the dongle looks for behind it.
-const COMPANY: u16 = 0xFFFF;
 
 type Controller = SoftdeviceController<'static>;
 type Stack = trouble_host::Stack<'static, Controller, DefaultPacketPool>;
@@ -250,8 +249,8 @@ impl Radio {
                 // Computers list what has this service: not while the deck waits for the dongle.
                 AdStructure::CompleteServiceUuids16(if for_dongle { &[] } else { &[[0x12, 0x18]] }),
                 AdStructure::ManufacturerSpecificData {
-                    company_identifier: COMPANY,
-                    payload: &deck_core::radio::beacon(for_dongle),
+                    company_identifier: radio::COMPANY,
+                    payload: &radio::beacon(for_dongle),
                 },
             ],
             &mut advertisement,

@@ -1236,8 +1236,11 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "fw-nrf",
+ "nrf-mpsl",
+ "nrf-sdc",
  "panic-probe",
  "static_cell",
+ "trouble-host",
 ]
 
 [[package]]
