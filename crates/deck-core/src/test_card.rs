@@ -1,14 +1,9 @@
-//! Pictures for trying the Touch Bar display, made one line of the short side at a time.
+//! Pictures for trying the Touch Bar display.
 
-use crate::panel::{LENGTH, LINE_BYTES};
+use crate::panel::{Frame, WIDTH};
 
 /// A colour: red, green, blue.
 pub type Colour = [u8; 3];
-
-const THIRD: u16 = LENGTH.div_ceil(3);
-/// The last line of the bar, as wide as the gradient's sums need.
-const LAST: u32 = 2_169;
-const _: () = assert!(LENGTH == 2_170, "change `LAST` as well");
 
 const BLACK: Colour = [0; 3];
 const WHITE: Colour = [255; 3];
@@ -28,8 +23,8 @@ pub enum Card {
     Gradient,
     /// Black and white squares of 10 pixels: shows shifted or skipped lines.
     Checks,
-    /// A white line every 100 pixels along the bar, a red one every 500, and green long edges: counting the lines
-    /// gives the length of the glass.
+    /// A white line every 100 pixels along the bar and a red one every 500, from the left end: counting them gives
+    /// the length of the glass. The top edge is green and the bottom edge blue, which shows a flipped picture.
     Ruler,
 }
 
@@ -47,38 +42,37 @@ impl Card {
         Self::Ruler,
     ];
 
-    /// The colour of a pixel: `along` the bar from the first line sent, and `across` it.
+    /// The colour of a pixel: `x` from the left end of a bar `length` pixels long, `y` from the top.
     #[must_use]
-    pub fn pixel(self, along: u16, across: u16) -> Colour {
+    pub fn pixel(self, x: u16, y: u16, length: u16) -> Colour {
         match self {
             Self::Solid(colour) => colour,
-            Self::Thirds => match along / THIRD {
-                0 => RED,
-                1 => GREEN,
+            Self::Thirds => match x.checked_div(length.div_ceil(3)) {
+                Some(0) => RED,
+                Some(1) => GREEN,
                 _ => BLUE,
             },
             Self::Gradient => {
-                let level = u32::from(along).saturating_mul(255) / LAST;
+                let last = u32::from(length.saturating_sub(1));
+                let level = u32::from(x).saturating_mul(255).checked_div(last).unwrap_or(0);
                 [u8::try_from(level).unwrap_or(u8::MAX); 3]
             }
-            Self::Checks if (along / 10 % 2) == (across / 10 % 2) => WHITE,
-            Self::Ruler if along.is_multiple_of(500) => RED,
-            Self::Ruler if along.is_multiple_of(100) => WHITE,
-            Self::Ruler if across == 0 || across == crate::panel::WIDTH.saturating_sub(1) => GREEN,
+            Self::Checks if (x / 10 % 2) == (y / 10 % 2) => WHITE,
+            Self::Ruler if x.is_multiple_of(500) => RED,
+            Self::Ruler if x.is_multiple_of(100) => WHITE,
+            Self::Ruler if y == 0 => GREEN,
+            Self::Ruler if y == WIDTH.saturating_sub(1) => BLUE,
             Self::Checks | Self::Ruler => BLACK,
         }
     }
 
-    /// The command that adds line `along` below the last one, with its pixels.
-    #[must_use]
-    pub fn line(self, along: u16) -> [u8; LINE_BYTES + 1] {
-        let mut line = [0; LINE_BYTES + 1];
-        if let Some((command, pixels)) = line.split_first_mut() {
-            *command = 0x3C;
-            for (across, pixel) in (0..).zip(pixels.chunks_exact_mut(3)) {
-                pixel.copy_from_slice(&self.pixel(along, across));
+    /// Fills the frame with the picture.
+    pub fn draw(self, frame: &mut Frame) {
+        let length = frame.length();
+        for x in 0..length {
+            for y in 0..WIDTH {
+                frame.set(x, y, self.pixel(x, y, length));
             }
         }
-        line
     }
 }

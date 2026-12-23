@@ -14,6 +14,7 @@ defmt = ["dep:defmt", "heapless/defmt"]
 cobs.workspace = true
 crc.workspace = true
 defmt = { workspace = true, optional = true }
+embassy-futures.workspace = true
 embedded-hal.workspace = true
 embedded-hal-async.workspace = true
 embedded-io-async.workspace = true
@@ -25,7 +26,6 @@ serde.workspace = true
 [dev-dependencies]
 crc.workspace = true
 deck-sim.workspace = true
-embassy-futures.workspace = true
 embedded-io-async = { workspace = true, features = ["std"] }
 proptest.workspace = true
 

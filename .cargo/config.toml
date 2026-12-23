@@ -18,6 +18,7 @@ try-power = "run --release --target thumbv7em-none-eabihf -p fw-core --bin try-p
 try-radio = "run --release --target thumbv7em-none-eabihf -p fw-core --bin try-radio"
 try-trackpad = "run --release --target thumbv7em-none-eabihf -p fw-core --bin try-trackpad"
 try-usb = "run --release --target thumbv7em-none-eabihf -p fw-core --bin try-usb"
+try-touch = "run --release --target thumbv8m.main-none-eabihf -p fw-touchbar --bin try-touch"
 try-screen = "run --release --target thumbv8m.main-none-eabihf -p fw-touchbar --bin try-screen"
 
 [env]

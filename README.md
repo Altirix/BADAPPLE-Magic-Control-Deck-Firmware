@@ -9,7 +9,7 @@ built yet, so nothing here has run on hardware.
 | `crates/deck-sim` | Simulated chips for those tests. They fail a test that writes what the board can't take |
 | `crates/board-check` | Compares the pin tables with the boards' netlists |
 | `firmware/core` | The core board's nRF52840: `deck`, `deck-selftest` and the `try-` programs |
-| `firmware/touchbar` | The Touch Bar board's RP2354A: `touchbar`, which runs its own tests at every start, and `try-screen` |
+| `firmware/touchbar` | The Touch Bar board's RP2354A: `touchbar`, which runs its own tests at every start, `try-screen` and `try-touch` |
 | `firmware/dongle` | The dongle's nRF52840: `dongle-selftest` |
 | `firmware/nrf` | What both nRF52840 boards share |
 
@@ -76,7 +76,8 @@ Each of these is a program of its own, for looking at or touching one part. Stop
 
 | Command | Board | What it does |
 |---|---|---|
-| `cargo try-screen` | Touch Bar | Colours, gradient, checks, a ruler to measure the glass, then brightness from dark to full |
+| `cargo try-screen` | Touch Bar | Colours, gradient, checks, a ruler to measure the glass, then brightness from dark to full. The first picture is sent the slow way: if only that one shows, the high-speed mode is at fault |
+| `cargo try-touch` | Touch Bar | A line follows each finger, and the log prints every contact. Needs the touch controller's firmware, below |
 | `cargo try-keyboard` | Core | Prints every key and the power button. The caps-lock light is on while a key is down |
 | `cargo try-trackpad` | Core | Prints every finger's place and force, the clicks, and what the gestures do |
 | `cargo try-haptics` | Core | Plays the clicks, and sets their strength and softness with two fingers |
@@ -86,8 +87,25 @@ Each of these is a program of its own, for looking at or touching one part. Stop
 | `cargo try-radio` | Core | Pings a dongle that runs `cargo dongle-selftest`, and prints how many answers come back |
 
 The Touch Bar board gets its supply from the core board, so run `cargo deck-selftest` on the core before
-`cargo try-screen`. Like the self-test, none of them charges the battery. Only `cargo try-haptics` turns on the haptic
-boost, on one or two cells: measure its 10 V first, as `docs/bring-up.md` says.
+`cargo try-screen` or `cargo try-touch`. Like the self-test, none of them charges the battery.
+Only `cargo try-haptics` turns on the haptic boost, on one or two cells: measure its 10 V first, as `docs/bring-up.md`
+says.
+
+## The touch controller's firmware
+
+The Touch Bar's touch controller starts empty: the Mac gives it Apple's firmware at every start, and so must the deck.
+That file is Apple's, so it is not in this repository, and a build without it has no touch. It has to come from Apple's
+own system files for the same Mac, as `Multitouch.im4p` or the property list inside it:
+
+```powershell
+pip install pyliblzfse
+python tools/touch_firmware.py Multitouch.im4p
+```
+
+This writes `firmware/touchbar/touch-firmware.bin`, which git ignores, and the next build takes it in. Don't publish an
+image built with it. Three things are assumptions until the first board: that the A1990's and A2141's controller speaks
+the protocol Linux uses on newer Touch Bars, that the T2's system files hold the firmware in the same form, and that
+touch works without the bar's own calibration (`touch-calibration.bin`, if you have one).
 
 ## The program
 
@@ -144,7 +162,7 @@ battery, so it is no short-circuit protection: an own pack must have its own pro
 
 ## Not written yet
 
-Bluetooth and the link to the dongle, updates over USB and radio, the touch panel, and the display's high-speed mode.
+Bluetooth and the link to the dongle, updates over USB and radio, and the Touch Bar's layout.
 The USB ids are the test ids of pid.codes and must be replaced before anyone else gets a deck.
 
 ## The trackpad

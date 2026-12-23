@@ -1,6 +1,8 @@
-//! The Touch Bar board: pins, the display in low-power mode, and the initialisation tests.
+//! The Touch Bar board: pins, the display, the touch panel, and the initialisation tests.
 #![no_std]
 
 pub mod board;
 pub mod checks;
 pub mod display;
+pub mod high_speed;
+pub mod touch;

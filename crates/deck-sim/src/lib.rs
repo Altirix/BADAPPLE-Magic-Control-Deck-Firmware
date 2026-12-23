@@ -8,6 +8,7 @@
 mod charger;
 mod flash;
 mod matrix;
+mod touch;
 mod trackpad;
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
@@ -19,6 +20,7 @@ use embedded_hal_async::{
 };
 pub use flash::{Flash, PowerLost};
 pub use matrix::{ExpanderPins, Keyboard};
+pub use touch::{InterruptPin, Received, ResetPin, TouchChip, TouchSelectPin};
 pub use trackpad::{SelectPin, TrackpadChip};
 
 /// A chip on an I2C bus with byte-wide registers that auto-increment.

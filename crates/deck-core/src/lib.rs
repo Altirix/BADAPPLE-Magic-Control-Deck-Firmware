@@ -21,4 +21,5 @@ pub mod selftest;
 pub mod settings;
 pub mod store;
 pub mod test_card;
+pub mod touch;
 pub mod trackpad;
