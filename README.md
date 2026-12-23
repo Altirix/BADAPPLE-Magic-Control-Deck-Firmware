@@ -67,8 +67,8 @@ Every controller needs its bootloader, `boot-nrf` or `boot-rp`, once and before 
 with Ctrl+C when it runs.
 
 Newer nRF52840s arrive with their debug port locked, and probe-rs then refuses to load anything. Erase a new chip first,
-which opens it until its next power cycle or pin reset. Keep the power on until the self-test has run: from then on it
-stays open. This wipes the whole chip, settings and pairings too, so it is for a new one only:
+which opens it until its next power cycle or pin reset. Keep the power on until `cargo boot-nrf` has run: from then on
+it stays open. This wipes the whole chip, settings and pairings too, so it is for a new one only:
 
 ```powershell
 probe-rs erase --chip nRF52840_xxAA --allow-erase-all
