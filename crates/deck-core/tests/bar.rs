@@ -21,6 +21,7 @@ use deck_core::{
         keymap::{Command, Layer},
     },
     link::{DeckState, Press},
+    panel::{Frame, Shape},
     selftest::Model,
 };
 use proptest::prelude::*;
@@ -106,7 +107,7 @@ fn picture(bar: &Bar, now: u64) -> Glass {
 }
 
 fn finger(bar: &mut Bar, phase: Phase, x: u16, now: u64) {
-    bar.touch(Contact { id: 0, x, phase }, now);
+    bar.touch(Contact { id: 0, x, y: 0, phase }, now);
 }
 
 fn tap(bar: &mut Bar, x: u16, now: u64) {
@@ -181,13 +182,13 @@ fn a_press_and_its_release_are_20_ms_apart() {
 #[test]
 fn the_newest_finger_counts() {
     let mut bar = bar();
-    bar.touch(Contact { id: 1, x: ESCAPE, phase: Phase::Down }, 0);
-    bar.touch(Contact { id: 2, x: F1, phase: Phase::Down }, 0);
-    bar.touch(Contact { id: 1, x: ESCAPE, phase: Phase::Up }, 0);
-    bar.touch(Contact { id: 1, x: ESCAPE, phase: Phase::Cancel }, 0);
+    bar.touch(Contact { id: 1, x: ESCAPE, y: 0, phase: Phase::Down }, 0);
+    bar.touch(Contact { id: 2, x: F1, y: 0, phase: Phase::Down }, 0);
+    bar.touch(Contact { id: 1, x: ESCAPE, y: 0, phase: Phase::Up }, 0);
+    bar.touch(Contact { id: 1, x: ESCAPE, y: 0, phase: Phase::Cancel }, 0);
     let held = |code| Action::Held(Some(Press::Key(Key(code))));
     assert_eq!(actions(&mut bar, 0), [held(0x29), Action::Held(None), held(0x3A)]);
-    bar.touch(Contact { id: 2, x: F1, phase: Phase::Cancel }, 0);
+    bar.touch(Contact { id: 2, x: F1, y: 0, phase: Phase::Cancel }, 0);
     assert_eq!(actions(&mut bar, 5_000), [Action::Held(None)]);
 }
 
@@ -489,7 +490,7 @@ fn any_event() -> impl Strategy<Value = Event> {
         1 => any::<Option<u32>>().prop_map(Event::Pairing),
         1 => any::<Option<u8>>().prop_map(Event::Updating),
         8 => touch.prop_map(|(id, far, near, phase)| {
-            Event::Touch(Contact { id, x: if far > 65_000 { far } else { near }, phase })
+            Event::Touch(Contact { id, x: if far > 65_000 { far } else { near }, y: 0, phase })
         }),
         2 => (0..100_000_u64).prop_map(Event::Wait),
     ]
@@ -529,7 +530,7 @@ proptest! {
             prop_assert!(glass == picture(&bar, now));
         }
         for id in 0..3 {
-            bar.touch(Contact { id, x: 0, phase: Phase::Cancel }, now);
+            bar.touch(Contact { id, x: 0, y: 0, phase: Phase::Cancel }, now);
         }
         for action in actions(&mut bar, now) {
             if let Action::Held(press) = action {
@@ -538,4 +539,16 @@ proptest! {
         }
         prop_assert_eq!(held, None);
     }
+}
+
+/// The bar draws on the display's own frame.
+#[test]
+fn the_display_shows_the_bar() {
+    let shape = Shape::of(Model::A2141);
+    let mut frame = Box::new(Frame::new());
+    frame.start(shape);
+    let mut bar = Bar::new(shape.length);
+    assert_eq!(bar.draw(&mut *frame, 0), Some(0..shape.length));
+    let lit = (0..shape.length).flat_map(|x| (0..HEIGHT).map(move |y| (x, y)));
+    assert!(lit.filter_map(|(x, y)| frame.get(x, y)).any(|colour| colour != [0; 3]));
 }

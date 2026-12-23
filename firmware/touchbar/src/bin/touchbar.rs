@@ -1,84 +1,229 @@
-//! The Touch Bar controller's program. It runs its initialisation tests at every start and gives the results to the
-//! nRF52840 when asked.
+//! The Touch Bar controller's program: it shows the bar, passes touches on to it, and tells the nRF52840 what they
+//! do. It runs its initialisation tests at every start and gives the results to the nRF52840 when asked.
 #![no_std]
 #![no_main]
 
 use deck_core::{
+    bar::{Action, Bar, Light, state::State},
+    keyboard::keymap::Command,
     link::{FromTouchBar, Link, PROTOCOL, ToTouchBar},
     panel::Shape,
     selftest::Model,
-    test_card::Card,
+    touch::Contact,
 };
 use defmt_rtt as _;
 use embassy_executor::Spawner;
+use embassy_futures::select::{Either3, select3};
 use embassy_rp::uart::{self, BufferedUart};
-use embassy_time::Timer;
+use embassy_sync::{blocking_mutex::raw::ThreadModeRawMutex, channel::Channel, signal::Signal};
+use embassy_time::{Duration, Instant, Timer};
 use fw_touchbar::{
     board,
     checks::{self, Results},
     display::Display,
+    touch::{Error, Touch},
 };
 use panic_probe as _;
 
 type ToCore = Link<BufferedUart, FromTouchBar, ToTouchBar>;
 
+/// How often the bar is looked at when nothing else happens: for its clocks, and for the pauses between presses.
+const TICK: Duration = Duration::from_millis(10);
+/// The pause before the touch panel gets another chance.
+const TOUCH_RETRY: Duration = Duration::from_secs(5);
+
+/// What the fingers did.
+static CONTACTS: Channel<ThreadModeRawMutex, Contact, 32> = Channel::new();
+/// Another model than the touch task was started with.
+static MODEL: Signal<ThreadModeRawMutex, Model> = Signal::new();
+
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    // One loop does it all until the bar has a layout. Then the touch panel gets a task of its own.
-    let _: Spawner = spawner;
     let mut board = board::start();
     defmt::info!("touch bar {}", env!("CARGO_PKG_VERSION"));
 
-    let mut display = Display::start(board.display, Shape::of(Model::A1990)).await;
+    // The core says which bar it is with its first message. Until then it is the longer one.
+    let model = Model::A1990;
+    let mut display = Display::start(board.display, Shape::of(model)).await;
     let results = checks::run(&mut board.panel_bus, &mut display, board.touch_detect).await;
     for (check, outcome) in results {
         defmt::info!("{}: {}", check, outcome);
     }
-    display.show(Card::Thirds).await;
 
-    let mut link = ToCore::new(board.link);
-    let mut result = link.send(FromTouchBar::Hello { protocol: PROTOCOL }).await;
+    if let Ok(task) = touch(Touch::new(board.touch, model)) {
+        spawner.spawn(task);
+    } else {
+        defmt::error!("no room for the touch task");
+    }
+
+    let mut program = Program {
+        link: ToCore::new(board.link),
+        display,
+        bar: Bar::new(Shape::of(model).length),
+        light: None,
+        model,
+        brightness: State::START.brightness,
+        results,
+    };
+    let mut result = program.link.send(FromTouchBar::Hello { protocol: PROTOCOL }).await;
     loop {
         if let Err(error) = result {
             defmt::warn!("link: {}", error);
             Timer::after_millis(10).await;
         }
-        result = answer(&mut link, &mut display, &results).await;
+        result = program.step().await;
     }
 }
 
-/// Waits for one message and acts on it.
-async fn answer(link: &mut ToCore, display: &mut Display, results: &Results) -> Result<(), uart::Error> {
-    match link.receive().await? {
-        ToTouchBar::Hello { protocol } => {
-            if protocol != PROTOCOL {
-                defmt::error!(
-                    "the core speaks protocol {}, this firmware {}: update both",
-                    protocol,
-                    PROTOCOL
-                );
-            }
-            link.send(FromTouchBar::Hello { protocol: PROTOCOL }).await
+/// Reads the touch panel. Reading must not be cancelled, so it has a task of its own.
+#[embassy_executor::task]
+async fn touch(mut touch: Touch) {
+    loop {
+        let error = follow(&mut touch).await;
+        defmt::error!("touch panel: {}", error);
+        // Trying again would not change these.
+        if matches!(error, Error::NoFirmware | Error::BadFirmware) {
+            return;
         }
-        ToTouchBar::Brightness(level) => {
-            display.brightness(level);
-            Ok(())
+        Timer::after(TOUCH_RETRY).await;
+    }
+}
+
+/// Starts the touch panel and passes on what it says, until it fails.
+async fn follow(touch: &mut Touch) -> Error {
+    let mut contacts = touch.start().await;
+    loop {
+        if let Some(model) = MODEL.try_take() {
+            touch.fit(model);
         }
-        // The rest is for the bar's layout, once there is one.
-        ToTouchBar::State(state) => {
-            let shape = Shape::of(state.model);
-            if display.frame().length() != shape.length {
-                display.reshape(shape);
-                display.show(Card::Thirds).await;
+        match contacts {
+            Ok(contacts) => {
+                for contact in contacts {
+                    CONTACTS.send(contact).await;
+                }
             }
-            Ok(())
+            Err(error) => return error,
         }
-        ToTouchBar::InUse => Ok(()),
-        ToTouchBar::SelfTest => {
-            for &(check, outcome) in results {
-                link.send(FromTouchBar::Check { check, outcome }).await?;
+        contacts = match touch.wait().await {
+            Ok(()) => touch.read().await,
+            Err(error) => Err(error),
+        };
+    }
+}
+
+struct Program {
+    link: ToCore,
+    display: Display,
+    bar: Bar,
+    /// What the display was last told.
+    light: Option<Light>,
+    model: Model,
+    /// The last brightness the core sent.
+    brightness: u8,
+    results: Results,
+}
+
+impl Program {
+    /// Waits for something to happen and brings the bar up to date.
+    async fn step(&mut self) -> Result<(), uart::Error> {
+        // Both can be cancelled without losing anything.
+        match select3(self.link.receive(), CONTACTS.receive(), Timer::after(TICK)).await {
+            Either3::First(message) => self.message(message?).await?,
+            Either3::Second(contact) => self.bar.touch(contact, now()),
+            Either3::Third(()) => {}
+        }
+        // The fingers first: drawing takes longer than they do.
+        while let Ok(contact) = CONTACTS.try_receive() {
+            self.bar.touch(contact, now());
+        }
+        while let Some(action) = self.bar.next_action(now()) {
+            match action {
+                Action::Held(press) => self.link.send(FromTouchBar::Held(press)).await?,
+                Action::Command(command) => self.link.send(FromTouchBar::Command(command)).await?,
+                // The bar has taken it over itself, and `show` tells the display. The core keeps it.
+                Action::Brightness(level) => {
+                    self.brightness = level;
+                    self.link.send(FromTouchBar::Command(Command::BarBrightness(level))).await?;
+                }
+                // Nothing asks the question yet: the bar has no screen for how the deck pairs.
+                Action::Pair(_) => defmt::warn!("an answer to a pairing question nobody asked"),
             }
-            link.send(FromTouchBar::SelfTestDone).await
+        }
+        self.show().await;
+        Ok(())
+    }
+
+    /// Shows what changed.
+    async fn show(&mut self) {
+        // Also in the dark: drawing keeps the bar's clocks going, and one that runs out turns the light on.
+        if let Some(changed) = self.bar.draw(self.display.frame(), now()) {
+            self.display.update(changed).await;
+        }
+        let light = self.bar.light(now());
+        if self.light == Some(light) {
+            return;
+        }
+        match light {
+            Light::On(level) => {
+                self.display.brightness(level);
+                if self.light == Some(Light::Off) {
+                    self.display.light(true);
+                }
+            }
+            Light::Off => self.display.light(false),
+        }
+        self.light = Some(light);
+    }
+
+    /// Changes to the bar of another model.
+    fn fit(&mut self, model: Model) {
+        let shape = Shape::of(model);
+        self.model = model;
+        self.display.reshape(shape);
+        self.bar = Bar::new(shape.length);
+        self.bar.brightness(self.brightness);
+        MODEL.signal(model);
+    }
+
+    /// Acts on a message from the core.
+    async fn message(&mut self, message: ToTouchBar) -> Result<(), uart::Error> {
+        match message {
+            ToTouchBar::Hello { protocol } => {
+                if protocol != PROTOCOL {
+                    defmt::error!(
+                        "the core speaks protocol {}, this firmware {}: update both",
+                        protocol,
+                        PROTOCOL
+                    );
+                }
+                self.link.send(FromTouchBar::Hello { protocol: PROTOCOL }).await
+            }
+            ToTouchBar::Brightness(level) => {
+                self.brightness = level;
+                self.bar.brightness(level);
+                Ok(())
+            }
+            ToTouchBar::State(state) => {
+                if state.model != self.model {
+                    self.fit(state.model);
+                }
+                self.bar.deck(state, now());
+                Ok(())
+            }
+            ToTouchBar::InUse => {
+                self.bar.keep_awake(now());
+                Ok(())
+            }
+            ToTouchBar::SelfTest => {
+                for &(check, outcome) in &self.results {
+                    self.link.send(FromTouchBar::Check { check, outcome }).await?;
+                }
+                self.link.send(FromTouchBar::SelfTestDone).await
+            }
         }
     }
+}
+
+fn now() -> u64 {
+    Instant::now().as_millis()
 }

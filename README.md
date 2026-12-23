@@ -185,7 +185,7 @@ no accuracy for the current out of the battery, so compare it with a meter in th
 
 ## Not written yet
 
-The dongle's program, updates over USB and radio, and the Touch Bar's layout.
+The dongle's program, and updates over USB.
 The USB ids are the test ids of pid.codes and must be replaced before anyone else gets a deck.
 
 ## The trackpad

@@ -86,6 +86,11 @@ impl Display {
         self.send(&brightness(level));
     }
 
+    /// Lights the display or turns it dark. It keeps its picture.
+    pub fn light(&mut self, on: bool) {
+        self.send(&[if on { 0x29 } else { 0x28 }]);
+    }
+
     /// The picture, to draw on. [`Self::update`] shows what was drawn.
     pub const fn frame(&mut self) -> &mut Frame {
         self.frame

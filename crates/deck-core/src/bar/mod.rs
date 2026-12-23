@@ -19,9 +19,12 @@ use heapless::Deque;
 pub use art::Icon;
 pub use draw::Colour;
 
+pub use crate::touch::{Contact, Phase};
+
 use crate::{
     keyboard::keymap::Command,
     link::{DeckState, Press},
+    panel::Frame,
 };
 use screens::{Item, Note, Role, Screen, View};
 use state::State;
@@ -51,6 +54,12 @@ pub trait Canvas {
     fn set(&mut self, x: u16, y: u16, colour: Colour);
 }
 
+impl Canvas for Frame {
+    fn set(&mut self, x: u16, y: u16, colour: Colour) {
+        Self::set(self, x, y, colour);
+    }
+}
+
 /// What the rest of the deck has to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -63,32 +72,6 @@ pub enum Action {
     Brightness(u8),
     /// The answer to the pairing question.
     Pair(bool),
-}
-
-/// What a finger does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum Phase {
-    /// It touches the glass.
-    Down,
-    /// It moves.
-    Move,
-    /// It leaves the glass.
-    Up,
-    /// The panel lost it, or it was no finger.
-    Cancel,
-}
-
-/// One finger at one moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct Contact {
-    /// Tells the fingers on the glass apart.
-    pub id: u8,
-    /// Along the bar.
-    pub x: u16,
-    /// What it does.
-    pub phase: Phase,
 }
 
 /// How bright the bar should be now.
