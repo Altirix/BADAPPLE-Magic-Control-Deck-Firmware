@@ -5,6 +5,7 @@
 
 use deck_core::{
     bar::{Action, Bar, Light, state::State},
+    keyboard::keymap::Command,
     link::{FromTouchBar, Link, PROTOCOL, ToTouchBar},
     panel::Shape,
     selftest::Model,
@@ -139,9 +140,12 @@ impl Program {
             match action {
                 Action::Held(press) => self.link.send(FromTouchBar::Held(press)).await?,
                 Action::Command(command) => self.link.send(FromTouchBar::Command(command)).await?,
-                // The bar has taken it over itself, and `show` tells the display.
-                Action::Brightness(_) => {}
-                // Nothing asks the question yet: the link has no message for it.
+                // The bar has taken it over itself, and `show` tells the display. The core keeps it.
+                Action::Brightness(level) => {
+                    self.brightness = level;
+                    self.link.send(FromTouchBar::Command(Command::BarBrightness(level))).await?;
+                }
+                // Nothing asks the question yet: the bar has no screen for how the deck pairs.
                 Action::Pair(_) => defmt::warn!("an answer to a pairing question nobody asked"),
             }
         }
@@ -204,6 +208,10 @@ impl Program {
                     self.fit(state.model);
                 }
                 self.bar.deck(state, now());
+                Ok(())
+            }
+            ToTouchBar::InUse => {
+                self.bar.keep_awake(now());
                 Ok(())
             }
             ToTouchBar::SelfTest => {

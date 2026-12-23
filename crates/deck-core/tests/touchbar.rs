@@ -8,7 +8,7 @@
 use std::{collections::VecDeque, convert::Infallible};
 
 use deck_core::{
-    deck::{Battery, Charge, Host, Hosts},
+    deck::{Battery, Charge, Host, Hosts, Pairing},
     keyboard::{
         Key,
         hid::MediaKey,
@@ -29,6 +29,7 @@ use proptest::prelude::*;
 const FULLEST: DeckState = DeckState {
     model: Model::A2141,
     layer: Layer::Numbers,
+    fn_held: true,
     media_row: true,
     caps_lock: true,
     modifiers: 255,
@@ -43,6 +44,7 @@ const FULLEST: DeckState = DeckState {
     }),
     host: Some(Host::Bluetooth),
     connected: Hosts::NONE,
+    pairing: Some(Pairing::Passkey { typed: 6 }),
 };
 
 fn messages() -> Vec<FromTouchBar> {

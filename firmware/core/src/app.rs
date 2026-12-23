@@ -17,6 +17,8 @@ use embassy_sync::{
 use embassy_time::{Instant, Timer};
 use fw_nrf::usb::{self, CAPS_LOCK, CONNECTED};
 
+use crate::bluetooth;
+
 static DECK: Mutex<ThreadModeRawMutex, RefCell<Option<Deck>>> = Mutex::new(RefCell::new(None));
 
 /// Taps for the trackpad to play.
@@ -29,6 +31,8 @@ pub static KEY_LIGHT: Signal<ThreadModeRawMutex, u8> = Signal::new();
 pub static TOUCH_BAR_STATE: Signal<ThreadModeRawMutex, DeckState> = Signal::new();
 /// The Touch Bar's brightness, when it changes or its controller starts.
 pub static TOUCH_BAR_BRIGHTNESS: Signal<ThreadModeRawMutex, u8> = Signal::new();
+/// The keyboard or the trackpad is in use, for the Touch Bar.
+pub static TOUCH_BAR_IN_USE: Signal<ThreadModeRawMutex, ()> = Signal::new();
 /// The settings, when they change.
 pub static SAVE: Signal<ThreadModeRawMutex, Settings> = Signal::new();
 /// When [`Input::Tick`] is due, when that changes.
@@ -41,6 +45,11 @@ pub fn start(settings: Settings) {
 
 /// Tells the deck that something happened. Only for tasks, not for interrupts.
 pub fn handle(input: Input) {
+    if let Input::Battery(battery) = input
+        && let Some(percent) = battery.and_then(|battery| battery.percent)
+    {
+        bluetooth::show_battery(percent);
+    }
     DECK.lock(|deck| {
         if let Some(deck) = deck.borrow_mut().as_mut() {
             let before = deck.next_tick();
@@ -55,6 +64,10 @@ pub fn handle(input: Input) {
 fn act(effect: Effect) {
     match effect {
         Effect::Tell(Host::Usb, report) => usb::post(|outbox| outbox.post(report)),
+        Effect::Tell(Host::Dongle, report) => bluetooth::DONGLE.post(|outbox| outbox.post(report)),
+        Effect::Tell(Host::Bluetooth, report) => bluetooth::COMPUTER.post(|outbox| outbox.post(report)),
+        Effect::Pair(host) => bluetooth::PAIR.signal(host),
+        Effect::Passkey(passkey) => bluetooth::PASSKEY.signal(passkey),
         Effect::Tap(pulse) => {
             if TAPS.try_send(pulse).is_err() {
                 defmt::debug!("the trackpad is behind with its taps");
@@ -64,9 +77,9 @@ fn act(effect: Effect) {
         Effect::KeyLight(level) => KEY_LIGHT.signal(level),
         Effect::TouchBar(ToTouchBar::State(state)) => TOUCH_BAR_STATE.signal(state),
         Effect::TouchBar(ToTouchBar::Brightness(level)) => TOUCH_BAR_BRIGHTNESS.signal(level),
-        // The first two never connect until their radio code is in, and the last two are the link's own business.
-        Effect::Tell(Host::Dongle | Host::Bluetooth, _)
-        | Effect::TouchBar(ToTouchBar::Hello { .. } | ToTouchBar::SelfTest) => {}
+        Effect::TouchBar(ToTouchBar::InUse) => TOUCH_BAR_IN_USE.signal(()),
+        // The link's own business.
+        Effect::TouchBar(ToTouchBar::Hello { .. } | ToTouchBar::SelfTest) => {}
         Effect::Save(settings) => SAVE.signal(settings),
     }
 }

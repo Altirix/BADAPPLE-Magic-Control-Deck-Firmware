@@ -35,6 +35,9 @@ jobs:
       - run: cargo fmt --all --check
       - name: Clippy, host crates
         run: cargo clippy --locked --all-targets -- -D warnings
+      # The C part of the pairing code is built with the runner's clang and the toolchain's llvm-ar.
+      - name: Find llvm-ar
+        run: dirname "$(find "$(rustc --print sysroot)" -name llvm-ar)" >> "$GITHUB_PATH"
       - name: Clippy, nRF52840
         run: cargo clippy --locked --target thumbv7em-none-eabihf -p fw-nrf -p fw-core -p fw-dongle -- -D warnings
       - name: Clippy, RP2354A
@@ -74,8 +77,20 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      # The C part of the pairing code is built with the runner's clang and the toolchain's llvm-ar.
+      - name: Find llvm-ar
+        run: dirname "$(find "$(rustc --print sysroot)" -name llvm-ar)" >> "$GITHUB_PATH"
       - name: nRF52840 images
         run: cargo build --locked --release --target thumbv7em-none-eabihf -p fw-core -p fw-dongle
+      # deny.toml lets a flaw in these crates pass because they are not used.
+      - name: No crypto-bigint in the images
+        run: |
+          nm="$(find "$(rustc --print sysroot)" -name llvm-nm)"
+          for image in target/thumbv7em-none-eabihf/release/*; do
+            [ -f "$image" ] && [ -x "$image" ] || continue
+            "$nm" --demangle "$image" > symbols.txt
+            if grep -E "crypto_bigint|elliptic_curve|p256::" symbols.txt; then exit 1; fi
+          done
       - name: RP2354A images
         run: cargo build --locked --release --target thumbv8m.main-none-eabihf -p fw-touchbar
       - name: Collect the images

@@ -1,18 +1,23 @@
 //! Starts the whole deck: the program, and the battery test, which is the program with something watching.
 
-use deck_core::{capacity::CapacityTest, keyboard::matrix::Matrix, power::Cutoff, selftest::Model};
+use deck_core::{
+    capacity::CapacityTest, keyboard::matrix::Matrix, power::Cutoff, selftest::Model, settings::Settings,
+};
 use embassy_executor::{SpawnError, Spawner};
 use embassy_nrf::{
     Peri, peripherals,
     wdt::{self, HaltConfig, WatchdogHandle},
 };
 use embassy_sync::mutex::Mutex;
-use fw_nrf::usb;
+use fw_nrf::{
+    bluetooth::{Bluetooth, Role},
+    usb,
+};
 use static_cell::StaticCell;
 
 use crate::{
-    app,
-    board::{Board, Irqs},
+    app, bluetooth,
+    board::Board,
     i2c::{Device, SharedBus},
     keyboard, led, link,
     power::{self, Power},
@@ -23,31 +28,47 @@ use crate::{
 /// Ticks of the 32.768 kHz clock: 10 s.
 const WATCHDOG_TICKS: u32 = 327_680;
 
-/// Starts every task.
+/// Starts every task. `irqs` comes from [`fw_nrf::bind_radio_and_usb`].
 ///
 /// # Errors
 /// When a task was started before.
-pub async fn start(spawner: Spawner, mut board: Board, test: Option<CapacityTest>) -> Result<(), SpawnError> {
+pub async fn start(
+    spawner: Spawner,
+    mut board: Board,
+    irqs: impl fw_nrf::bluetooth::Interrupts + usb::Interrupts,
+    test: Option<CapacityTest>,
+) -> Result<(), SpawnError> {
     static BUS: StaticCell<SharedBus> = StaticCell::new();
 
     let reset = fw_nrf::take_reset_reasons();
     defmt::info!("deck {}, reset reasons {=u32:b}", env!("CARGO_PKG_VERSION"), reset.0);
 
-    let mut storage = Storage::new(board.flash);
-    let settings = storage.load();
-    if let Some(found) = settings.battery_test {
-        defmt::info!(
-            "the last battery test: {}, for which {} would be gentle",
-            found,
-            found.suggested_limits()
-        );
+    // Bluetooth owns the flash from here on, so it comes before the settings.
+    match fw_nrf::bluetooth::start(spawner, board.bluetooth, irqs, Role::Peripheral(bluetooth::LINKS)).await {
+        Ok(Bluetooth { controller, flash }) => {
+            let mut storage = Storage::new(flash);
+            let settings = storage.settings().await;
+            if let Some(found) = settings.battery_test {
+                defmt::info!(
+                    "the last battery test: {}, for which {} would be gentle",
+                    found,
+                    found.suggested_limits()
+                );
+            }
+            app::start(settings);
+            let bonds = storage.bonds().await;
+            spawner.spawn(storage::run(storage)?);
+            spawner.spawn(bluetooth::run(controller, bonds)?);
+        }
+        Err(reason) => {
+            defmt::error!("no Bluetooth, and the settings can't be read: {}", reason);
+            app::start(Settings::default());
+        }
     }
-    app::start(settings);
-    spawner.spawn(storage::run(storage)?);
     spawner.spawn(app::clock()?);
     spawner.spawn(app::cable()?);
     spawner.spawn(led::run(board.led)?);
-    usb::start(spawner, board.usb, Irqs, "Magic Control Deck")?;
+    usb::start(spawner, board.usb, irqs, "Magic Control Deck")?;
 
     if !board.power_bus.is_idle().await {
         board.power_bus.free().await;

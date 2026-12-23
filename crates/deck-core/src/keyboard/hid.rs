@@ -124,6 +124,41 @@ pub const POINTER_AND_MEDIA_DESCRIPTOR: &[u8] = &[
     0xC0, // End Collection
 ];
 
+/// Report id of [`KeyboardReport`] over Bluetooth. Over USB the keyboard has an interface of its own, without ids.
+pub const KEYBOARD_ID: u8 = 3;
+
+const REPORT_MAP_BYTES: usize = KEYBOARD_DESCRIPTOR.len() + 2 + POINTER_AND_MEDIA_DESCRIPTOR.len();
+
+/// All of it in one descriptor, for Bluetooth: the keyboard as report 3, then the pointer and the media keys.
+pub const REPORT_MAP: [u8; REPORT_MAP_BYTES] = report_map();
+
+#[expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "it only runs in the compiler, which stops at a mistake"
+)]
+const fn report_map() -> [u8; REPORT_MAP_BYTES] {
+    /// The usage page, the usage and the start of the collection: the report id goes after them.
+    const HEAD: usize = 6;
+    let mut map = [0; REPORT_MAP_BYTES];
+    let mut at = 0;
+    while at < REPORT_MAP_BYTES {
+        map[at] = if at < HEAD {
+            KEYBOARD_DESCRIPTOR[at]
+        } else if at == HEAD {
+            0x85
+        } else if at == HEAD + 1 {
+            KEYBOARD_ID
+        } else if at < KEYBOARD_DESCRIPTOR.len() + 2 {
+            KEYBOARD_DESCRIPTOR[at - 2]
+        } else {
+            POINTER_AND_MEDIA_DESCRIPTOR[at - KEYBOARD_DESCRIPTOR.len() - 2]
+        };
+        at += 1;
+    }
+    map
+}
+
 /// The keyboard report.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]

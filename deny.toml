@@ -9,11 +9,26 @@ all-features = true
 
 [advisories]
 yanked = "deny"
-ignore = []
+ignore = [
+  # trouble-host 0.8 names p256 0.13 as a dependency, but with `security-p256-cortex-m4` it calls none of it: the
+  # key exchange runs in p256-cortex-m4, and no image holds a function of crypto-bigint. CI checks that.
+  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint is not linked" },
+]
 
 [licenses]
-allow = ["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "MIT", "Unicode-3.0", "Zlib"]
+allow = ["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "LicenseRef-Nordic-5-Clause", "MIT", "Unicode-3.0", "Zlib"]
 private = { ignore = true }
+
+# Nordic's Bluetooth controller comes as a library, free to use on its chips and nowhere else.
+[[licenses.clarify]]
+crate = "nrf-mpsl-sys"
+expression = "LicenseRef-Nordic-5-Clause"
+license-files = [{ path = "third_party/nordic/nrfxlib/LICENSE", hash = 0xe07cc9f7 }]
+
+[[licenses.clarify]]
+crate = "nrf-sdc-sys"
+expression = "LicenseRef-Nordic-5-Clause"
+license-files = [{ path = "third_party/nordic/nrfxlib/LICENSE", hash = 0xe07cc9f7 }]
 
 [bans]
 multiple-versions = "allow"

@@ -5,7 +5,9 @@
     reason = "a wrong address must fail the test"
 )]
 
-use embedded_storage::nor_flash::{ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash};
+use embedded_storage_async::nor_flash::{
+    ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash,
+};
 
 const PAGE: usize = 4_096;
 
@@ -65,14 +67,14 @@ impl Flash {
     }
 }
 
-impl ErrorType for &mut Flash {
+impl ErrorType for Flash {
     type Error = PowerLost;
 }
 
-impl ReadNorFlash for &mut Flash {
+impl ReadNorFlash for Flash {
     const READ_SIZE: usize = 1;
 
-    fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), PowerLost> {
+    async fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), PowerLost> {
         let start = offset as usize;
         bytes.copy_from_slice(&self.bytes[start..start + bytes.len()]);
         Ok(())
@@ -83,11 +85,11 @@ impl ReadNorFlash for &mut Flash {
     }
 }
 
-impl NorFlash for &mut Flash {
+impl NorFlash for Flash {
     const WRITE_SIZE: usize = 4;
     const ERASE_SIZE: usize = PAGE;
 
-    fn erase(&mut self, from: u32, to: u32) -> Result<(), PowerLost> {
+    async fn erase(&mut self, from: u32, to: u32) -> Result<(), PowerLost> {
         assert!(
             (from as usize).is_multiple_of(PAGE) && (to as usize).is_multiple_of(PAGE),
             "whole pages only"
@@ -102,7 +104,7 @@ impl NorFlash for &mut Flash {
         Ok(())
     }
 
-    fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), PowerLost> {
+    async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), PowerLost> {
         for (index, word) in bytes.chunks_exact(4).enumerate() {
             let at = offset as usize + index * 4;
             self.step()?;

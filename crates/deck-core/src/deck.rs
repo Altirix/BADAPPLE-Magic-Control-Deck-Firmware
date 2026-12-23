@@ -38,6 +38,12 @@ const LEAST_BRIGHTNESS: u8 = 24;
 /// How long a key that steps the light is held before it repeats, and then how often, in milliseconds.
 const REPEAT_AFTER: u64 = 500;
 const REPEAT_EVERY: u64 = 200;
+/// How long the key that picks the dongle or Bluetooth is held to pair a new one, in milliseconds.
+const PAIR_AFTER: u64 = 3_000;
+/// How often the Touch Bar hears that the deck is in use, in milliseconds.
+const IN_USE_EVERY: u64 = 10_000;
+/// Digits of a Bluetooth passkey.
+const PASSKEY_DIGITS: u8 = 6;
 
 /// A way to a computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +127,19 @@ pub struct Battery {
     pub minutes: Option<u16>,
 }
 
+/// How far pairing is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Pairing {
+    /// Waiting for a new dongle or computer.
+    Open(Host),
+    /// The computer shows a passkey, to be typed here and ended with Enter. Escape gives up.
+    Passkey {
+        /// Digits typed so far.
+        typed: u8,
+    },
+}
+
 /// Something that happened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -141,6 +160,8 @@ pub enum Input {
     Connected(Host, bool),
     /// A computer switched its caps lock.
     CapsLock(Host, bool),
+    /// Pairing began, or ended.
+    Pairing(Option<Pairing>),
     /// The battery was measured. `None` without one.
     Battery(Option<Battery>),
     /// How much the battery lets the deck draw.
@@ -167,6 +188,10 @@ pub enum Effect {
     TouchBar(ToTouchBar),
     /// Keep the settings.
     Save(Settings),
+    /// Wait for a new dongle or computer.
+    Pair(Host),
+    /// The passkey typed, or `None` to give up.
+    Passkey(Option<u32>),
 }
 
 /// Everything the deck knows.
@@ -194,6 +219,12 @@ pub struct Deck {
     repeat_at: Option<u64>,
     shown: Option<DeckState>,
     caps_light: bool,
+    /// When the Touch Bar last heard that the deck is in use.
+    in_use: Option<u64>,
+    pairing: Option<Pairing>,
+    passkey: u32,
+    /// The keys held when a passkey was last typed on.
+    typed_on: KeySet,
 }
 
 impl Deck {
@@ -219,6 +250,10 @@ impl Deck {
             repeat_at: None,
             shown: None,
             caps_light: false,
+            in_use: None,
+            pairing: None,
+            passkey: 0,
+            typed_on: KeySet::EMPTY,
         }
     }
 
@@ -260,15 +295,19 @@ impl Deck {
                 out(self.key_light());
             }
             Input::Keys(held) => {
+                self.used(now, out);
                 self.keyboard = held;
+                self.type_passkey(out);
                 self.trackpad.keys(&held, now);
                 self.keys_changed(now, out);
             }
             Input::TouchBar(held) => {
                 self.touch_bar = held;
+                self.type_passkey(out);
                 self.keys_changed(now, out);
             }
             Input::Touches(touches) => {
+                self.used(now, out);
                 let haptics = &mut self.settings.haptics;
                 let response = self.trackpad.touched(&touches, now, &TRACKPAD, haptics);
                 self.fingers_did(now, response, out);
@@ -288,6 +327,7 @@ impl Deck {
                 self.choose_host(out);
             }
             Input::CapsLock(host, on) => self.caps_lock.set(host, on),
+            Input::Pairing(pairing) => self.pairing_changed(now, pairing, out),
             Input::Battery(battery) => self.battery = battery,
             Input::Load(load) => {
                 if load != self.load {
@@ -312,12 +352,31 @@ impl Deck {
                 if self.repeat_at.is_some_and(|at| at <= now)
                     && let Some(command) = self.told.command
                 {
-                    self.repeat_at = Some(now.saturating_add(REPEAT_EVERY));
-                    self.command(command, out);
+                    // The light goes on stepping. The choice of a computer turns into pairing, once.
+                    self.repeat_at = match command {
+                        Command::LightUp | Command::LightDown => Some(now.saturating_add(REPEAT_EVERY)),
+                        Command::Light(_)
+                        | Command::BarBrightness(_)
+                        | Command::Use(_)
+                        | Command::UseBest
+                        | Command::Pair(_) => None,
+                    };
+                    self.command(
+                        if let Command::Use(host) = command { Command::Pair(host) } else { command },
+                        out,
+                    );
                 }
             }
         }
         self.show(out);
+    }
+
+    /// Tells the Touch Bar that someone is there.
+    fn used(&mut self, now: u64, out: &mut impl FnMut(Effect)) {
+        if self.in_use.is_none_or(|last| now.saturating_sub(last) >= IN_USE_EVERY) {
+            self.in_use = Some(now);
+            out(Effect::TouchBar(ToTouchBar::InUse));
+        }
     }
 
     /// The keyboard light as set, or less to spare the battery.
@@ -365,16 +424,24 @@ impl Deck {
         }
     }
 
-    fn keys_changed(&mut self, time: u64, out: &mut impl FnMut(Effect)) {
+    /// The keys held, the Touch Bar's included.
+    const fn held(&self) -> KeySet {
         let mut held = self.keyboard;
         if let Some(Press::Key(key)) = self.touch_bar {
             held.insert(key);
         }
+        held
+    }
+
+    fn keys_changed(&mut self, time: u64, out: &mut impl FnMut(Effect)) {
+        let held = self.held();
         self.waiting_for_release &= !held.is_empty() || self.touch_bar.is_some();
         // The layers see every change, so that they know what is still held once this wait is over.
+        let typing_passkey = matches!(self.pairing, Some(Pairing::Passkey { .. }));
+        let silent = self.waiting_for_release || typing_passkey;
         let resolved = self.layers.update(&held, self.settings.keyboard, time);
-        let mut now = if self.waiting_for_release { Output::default() } else { resolved };
-        if !self.waiting_for_release {
+        let mut now = if silent { Output::default() } else { resolved };
+        if !silent {
             for key in self.gesture.keys.iter() {
                 now.keys.insert(key);
             }
@@ -402,6 +469,7 @@ impl Deck {
         if before.command != now.command {
             self.repeat_at = match now.command {
                 Some(Command::LightUp | Command::LightDown) => Some(time.saturating_add(REPEAT_AFTER)),
+                Some(Command::Use(Host::Dongle | Host::Bluetooth)) => Some(time.saturating_add(PAIR_AFTER)),
                 _ => None,
             };
             if let Some(command) = now.command {
@@ -422,10 +490,12 @@ impl Deck {
                 self.settings.key_light = down.unwrap_or(0);
             }
             Command::Light(level) => self.settings.key_light = level,
+            Command::BarBrightness(level) => self.settings.touch_bar_brightness = level,
             Command::Use(host) => {
                 self.settings.preferred_host = Some(host);
                 self.choose_host(out);
             }
+            Command::Pair(host) => out(Effect::Pair(host)),
             Command::UseBest => {
                 self.settings.preferred_host = None;
                 self.choose_host(out);
@@ -433,6 +503,9 @@ impl Deck {
         }
         if self.settings.key_light != before.key_light {
             out(self.key_light());
+        }
+        if self.settings.touch_bar_brightness != before.touch_bar_brightness {
+            out(self.touch_bar_brightness());
         }
         if self.settings != before {
             out(Effect::Save(self.settings));
@@ -466,6 +539,50 @@ impl Deck {
         self.told = Output { command: self.told.command, ..Output::default() };
     }
 
+    fn pairing_changed(&mut self, now: u64, pairing: Option<Pairing>, out: &mut impl FnMut(Effect)) {
+        self.pairing = pairing;
+        self.passkey = 0;
+        self.typed_on = self.held();
+        // Nothing of the passkey reaches the computer in use: not its first key, and not the Enter at its end.
+        self.waiting_for_release |= !self.keyboard.is_empty();
+        self.keys_changed(now, out);
+    }
+
+    /// Takes the digits of a passkey, while the computer asks for one.
+    fn type_passkey(&mut self, out: &mut impl FnMut(Effect)) {
+        let held = self.held();
+        let before = core::mem::replace(&mut self.typed_on, held);
+        let Some(Pairing::Passkey { typed }) = self.pairing else { return };
+        let mut typed = typed;
+        for key in self.typed_on.iter().filter(|key| !before.contains(*key)) {
+            match key {
+                Key::ENTER if typed == PASSKEY_DIGITS => {
+                    self.pairing = None;
+                    self.waiting_for_release = true;
+                    return out(Effect::Passkey(Some(self.passkey)));
+                }
+                Key::ESCAPE => {
+                    self.pairing = None;
+                    self.waiting_for_release = true;
+                    return out(Effect::Passkey(None));
+                }
+                Key::BACKSPACE => {
+                    self.passkey /= 10;
+                    typed = typed.saturating_sub(1);
+                }
+                key => {
+                    if let Some(digit) = key.digit()
+                        && typed < PASSKEY_DIGITS
+                    {
+                        self.passkey = self.passkey.saturating_mul(10).saturating_add(digit.into());
+                        typed = typed.saturating_add(1);
+                    }
+                }
+            }
+        }
+        self.pairing = Some(Pairing::Passkey { typed });
+    }
+
     /// Brings the lights and the Touch Bar up to date.
     fn show(&mut self, out: &mut impl FnMut(Effect)) {
         let caps_lock = self.host.is_some_and(|host| self.caps_lock.contains(host));
@@ -477,6 +594,7 @@ impl Deck {
         let state = DeckState {
             model,
             layer: self.layers.active(),
+            fn_held: self.keyboard.fn_held,
             media_row: self.keyboard.fn_held != self.settings.keyboard.media_first,
             caps_lock,
             modifiers: KeyboardReport::new(&self.told.keys).modifiers,
@@ -484,6 +602,7 @@ impl Deck {
             battery: self.battery,
             host: self.host,
             connected: self.connected,
+            pairing: self.pairing,
         };
         if self.shown != Some(state) {
             self.shown = Some(state);

@@ -32,10 +32,12 @@ One image serves every build: it works out the model (A1990 or A2141) and the ba
 
 ## Setting up (Windows)
 
-[Install Rust](https://rustup.rs). The right version and targets install themselves on the first build. Then, for a
-debug probe:
+[Install Rust](https://rustup.rs). The right version and targets install themselves on the first build. Bluetooth has
+parts in C, which need LLVM. The last command is for a debug probe:
 
 ```powershell
+winget install LLVM.LLVM
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";C:\Program Files\LLVM\bin", "User")
 irm https://github.com/probe-rs/probe-rs/releases/latest/download/probe-rs-tools-installer.ps1 | iex
 ```
 
@@ -183,7 +185,7 @@ no accuracy for the current out of the battery, so compare it with a meter in th
 
 ## Not written yet
 
-Bluetooth and the link to the dongle, and updates over USB and radio.
+The dongle's program, and updates over USB.
 The USB ids are the test ids of pid.codes and must be replaced before anyone else gets a deck.
 
 ## The trackpad
@@ -203,12 +205,25 @@ The shortcuts are those of Windows. How the clicks are played comes from
 [applespi-haptic](https://github.com/ukbodypilot/applespi-haptic), which was tried on a 12-inch MacBook only. If a deck's
 trackpad has no such actuator, everything but the clicks works.
 
+## Bluetooth
+
+1. Hold Fn+3 for three seconds. The deck shows up as "Magic Control Deck" for 90 seconds.
+2. Pick it in the computer's Bluetooth settings, which then show a six-digit number.
+3. Type the number on the deck and press Enter. Escape gives up.
+
+The deck keeps one computer, and a new one takes the place of the old one. It comes back by itself from then on.
+After an update that changes `BONDS_VERSION`, remove the deck on the computer and pair again.
+
+Fn+2 held does the same for the dongle, without a number. The dongle's program is not written yet.
+
+The lower half of Bluetooth is Nordic's own library, whose
+[licence](https://github.com/nrfconnect/sdk-nrfxlib/blob/main/LICENSE) allows it on Nordic's chips only.
+
 ## Keys the deck keeps for itself
 
 | Keys | What they do |
 | --- | --- |
 | Fn+1, Fn+2, Fn+3 | Use the USB cable, the dongle or Bluetooth whenever it can be reached |
 | Fn+0 | Use the best one that can be reached: the cable, then the dongle, then Bluetooth |
+| Fn+2 or Fn+3, held for three seconds | Pair with a new dongle or Bluetooth computer |
 | F5, F6 as media keys (Fn+F5, Fn+F6) | Keyboard light down and up |
-
-The dongle and Bluetooth do not connect yet.

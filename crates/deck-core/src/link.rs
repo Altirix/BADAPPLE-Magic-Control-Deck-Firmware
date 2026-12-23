@@ -11,7 +11,7 @@ use heapless::Vec;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
-    deck::{Battery, Host, Hosts},
+    deck::{Battery, Host, Hosts, Pairing},
     keyboard::{
         Key,
         hid::MediaKey,
@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Raise this with every change to the messages. Two sides that differ say so and don't go on.
-pub const PROTOCOL: u8 = 3;
+pub const PROTOCOL: u8 = 4;
 /// The link's speed.
 pub const BAUD: u32 = 460_800;
 /// Longest encoded frame, with its zero.
@@ -38,6 +38,8 @@ pub struct DeckState {
     pub model: Model,
     /// The keyboard layer that is on.
     pub layer: Layer,
+    /// Fn is held.
+    pub fn_held: bool,
     /// The function row is media keys now, and not F1 to F12. Either way the bar sends the F-key.
     pub media_row: bool,
     /// The computer's caps lock is on.
@@ -52,6 +54,8 @@ pub struct DeckState {
     pub host: Option<Host>,
     /// The computers that can be reached.
     pub connected: Hosts,
+    /// Pairing with a new one, if that is going on.
+    pub pairing: Option<Pairing>,
 }
 
 /// From the nRF52840 to the RP2354A.
@@ -67,6 +71,8 @@ pub enum ToTouchBar {
     Brightness(u8),
     /// What the deck is doing, sent with every change.
     State(DeckState),
+    /// The keyboard or the trackpad is in use. Sent every 10 s at most, so that the bar knows when to dim.
+    InUse,
     /// Asks for the results of the initialisation tests.
     SelfTest,
 }

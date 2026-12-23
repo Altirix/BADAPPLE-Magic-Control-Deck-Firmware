@@ -50,10 +50,14 @@ pub enum Command {
     LightDown,
     /// Keyboard light to this level, 0 to 255.
     Light(u8),
+    /// Touch Bar brightness to this level, 0 to 255.
+    BarBrightness(u8),
     /// Use this computer whenever it can be reached.
     Use(Host),
     /// Use the best computer that can be reached.
     UseBest,
+    /// Pair with a new dongle or Bluetooth computer, which takes the place of the old one.
+    Pair(Host),
 }
 
 /// A set of meanings for the keys.

@@ -7,11 +7,11 @@
 use core::marker::PhantomData;
 
 use crc::{CRC_16_IBM_SDLC, Crc, Table};
-use embedded_storage::nor_flash::NorFlash;
+use embedded_storage_async::nor_flash::NorFlash;
 use serde::{Serialize, de::DeserializeOwned};
 
-/// Bytes in one record.
-pub const RECORD: usize = 64;
+/// Bytes in one record of a small value.
+pub const SMALL: usize = 64;
 /// Sequence number, version, length and checksum.
 const HEADER: usize = 8;
 const CRC: Crc<u16, Table<1>> = Crc::<u16, Table<1>>::new(&CRC_16_IBM_SDLC);
@@ -26,13 +26,37 @@ pub enum Error<E> {
     TooLong,
 }
 
-/// Two pages of flash that keep a `T`.
+/// Two pages of flash that keep a `T`, in records of `RECORD` bytes.
 #[derive(Debug)]
-pub struct Store<F, T> {
-    flash: F,
+pub struct Store<T, const RECORD: usize = SMALL> {
     start: u32,
     version: u8,
     value: PhantomData<T>,
+}
+
+/// A record, placed as flash controllers want it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(align(4))]
+struct Record<const N: usize>([u8; N]);
+
+/// What the flash must be like.
+struct Geometry<F, const RECORD: usize>(PhantomData<F>);
+
+impl<F: NorFlash, const RECORD: usize> Geometry<F, RECORD> {
+    /// Bytes in a page.
+    const PAGE: u32 = {
+        assert!(RECORD > HEADER, "a record has room for a value");
+        assert!(F::ERASE_SIZE.is_multiple_of(RECORD), "records fill a page");
+        assert!(RECORD.is_multiple_of(F::WRITE_SIZE), "records can be written");
+        assert!(F::ERASE_SIZE <= 65_536, "the cast below is exact");
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "const, and checked above"
+        )]
+        let page = F::ERASE_SIZE as u32;
+        page
+    };
 }
 
 /// Where the log stands.
@@ -49,68 +73,57 @@ enum Next {
     Page(u32),
 }
 
-impl<F: NorFlash, T: Serialize + DeserializeOwned> Store<F, T> {
+impl<T: Serialize + DeserializeOwned, const RECORD: usize> Store<T, RECORD> {
     /// Uses two pages from the offset `start`. Values written under another `version` are ignored.
-    pub const fn new(flash: F, start: u32, version: u8) -> Self {
-        Self { flash, start, version, value: PhantomData }
+    #[must_use]
+    pub const fn new(start: u32, version: u8) -> Self {
+        Self { start, version, value: PhantomData }
     }
-
-    /// Bytes in a page.
-    const PAGE: u32 = {
-        assert!(F::ERASE_SIZE.is_multiple_of(RECORD), "records fill a page");
-        assert!(RECORD.is_multiple_of(F::WRITE_SIZE), "records can be written");
-        assert!(F::ERASE_SIZE <= 65_536, "the cast below is exact");
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_possible_truncation,
-            reason = "const, and checked above"
-        )]
-        let page = F::ERASE_SIZE as u32;
-        page
-    };
 
     /// Reads the last value kept. `None` when there is none of this version.
     ///
     /// # Errors
     /// When the flash can't be read.
-    pub fn load(&mut self) -> Result<Option<T>, Error<F::Error>> {
-        Ok(self.scan()?.latest.map(|(_, value)| value))
+    pub async fn load<F: NorFlash>(&self, flash: &mut F) -> Result<Option<T>, Error<F::Error>> {
+        Ok(self.scan(flash).await?.latest.map(|(_, value)| value))
     }
 
     /// Keeps a value.
     ///
     /// # Errors
     /// When the flash fails or the value is too long. The old value is still there then.
-    pub fn save(&mut self, value: &T) -> Result<(), Error<F::Error>> {
-        let log = self.scan()?;
+    pub async fn save<F: NorFlash>(&self, flash: &mut F, value: &T) -> Result<(), Error<F::Error>> {
+        let log = self.scan(flash).await?;
         let sequence = log.latest.map_or(0, |(sequence, _)| sequence.wrapping_add(1));
         let record = self.encode(sequence, value).ok_or(Error::TooLong)?;
         let at = match log.next {
             Next::Blank(at) => at,
             Next::Page(page) => {
-                self.flash.erase(page, page.saturating_add(Self::PAGE)).map_err(Error::Flash)?;
+                let end = page.saturating_add(Geometry::<F, RECORD>::PAGE);
+                flash.erase(page, end).await.map_err(Error::Flash)?;
                 page
             }
         };
-        self.flash.write(at, &record).map_err(Error::Flash)
+        flash.write(at, &record.0).await.map_err(Error::Flash)
     }
 
-    fn scan(&mut self) -> Result<Log<T>, Error<F::Error>> {
-        let second = self.start.saturating_add(Self::PAGE);
+    async fn scan<F: NorFlash>(&self, flash: &mut F) -> Result<Log<T>, Error<F::Error>> {
+        let size = Geometry::<F, RECORD>::PAGE;
+        let second = self.start.saturating_add(size);
         let mut latest: Option<(u32, T)> = None;
         let mut latest_page = second;
         let mut blanks = [None; 2];
         for (page, blank) in [self.start, second].into_iter().zip(&mut blanks) {
-            for at in (page..page.saturating_add(Self::PAGE)).step_by(RECORD) {
-                let mut record = [0; RECORD];
-                self.flash.read(at, &mut record).map_err(Error::Flash)?;
-                if record == [0xFF; RECORD] {
+            for at in (page..page.saturating_add(size)).step_by(RECORD) {
+                let mut record = Record([0; RECORD]);
+                flash.read(at, &mut record.0).await.map_err(Error::Flash)?;
+                if record.0 == [0xFF; RECORD] {
                     blank.get_or_insert(at);
                 } else {
                     // A record behind a blank one is what an erase cut short leaves: only the space after the
                     // last written record is safe.
                     *blank = None;
-                    if let Some((sequence, value)) = self.decode(&record)
+                    if let Some((sequence, value)) = self.decode(&record.0)
                         && latest.as_ref().is_none_or(|(last, _)| is_newer(sequence, *last))
                     {
                         latest = Some((sequence, value));
@@ -130,7 +143,7 @@ impl<F: NorFlash, T: Serialize + DeserializeOwned> Store<F, T> {
         Ok(Log { latest, next })
     }
 
-    fn encode(&self, sequence: u32, value: &T) -> Option<[u8; RECORD]> {
+    fn encode(&self, sequence: u32, value: &T) -> Option<Record<RECORD>> {
         let mut record = [0; RECORD];
         let (header, payload) = record.split_first_chunk_mut::<HEADER>()?;
         let length = u8::try_from(postcard::to_slice(value, payload).ok()?.len()).ok()?;
@@ -138,7 +151,7 @@ impl<F: NorFlash, T: Serialize + DeserializeOwned> Store<F, T> {
         *header = [a, b, c, d, self.version, length, 0, 0];
         let [low, high] = CRC.checksum(&record).to_le_bytes();
         *record.first_chunk_mut::<HEADER>()? = [a, b, c, d, self.version, length, low, high];
-        Some(record)
+        Some(Record(record))
     }
 
     fn decode(&self, record: &[u8; RECORD]) -> Option<(u32, T)> {

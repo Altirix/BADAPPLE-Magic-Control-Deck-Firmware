@@ -7,19 +7,26 @@ use deck_core::keyboard::hid::PointerReport;
 use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
-use embassy_nrf::gpio::Level;
+use embassy_nrf::{bind_interrupts, gpio::Level, peripherals};
 use embassy_time::Timer;
-use fw_core::board::{Board, Irqs};
+use fw_core::board::Board;
 use fw_nrf::{
     Supply,
     usb::{self, CAPS_LOCK},
 };
 use panic_probe as _;
 
+bind_interrupts!(
+    struct UsbIrqs {
+        USBD => embassy_nrf::usb::InterruptHandler<peripherals::USBD>;
+        CLOCK_POWER => embassy_nrf::usb::vbus_detect::InterruptHandler;
+    }
+);
+
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let mut board = Board::new(fw_nrf::start(Supply::External));
-    if usb::start(spawner, board.usb, Irqs, "Magic Control Deck test").is_err() {
+    if usb::start(spawner, board.usb, UsbIrqs, "Magic Control Deck test").is_err() {
         defmt::error!("USB was started twice");
         return;
     }
