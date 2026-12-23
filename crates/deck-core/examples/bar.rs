@@ -8,7 +8,7 @@ use std::{fs, io, path::Path};
 
 use deck_core::{
     bar::{Bar, Canvas, Colour, HEIGHT, screens::Screen, state::State},
-    deck::{Battery, Charge, Host},
+    deck::{Battery, Charge, Host, Pairing},
     keyboard::keymap::Layer,
     link::DeckState,
     selftest::Model,
@@ -67,7 +67,14 @@ fn main() -> io::Result<()> {
     add(LENGTH, deck, |bar| bar.show(Screen::Battery));
     add(LENGTH, on_charger, |bar| bar.show(Screen::Battery));
     add(LENGTH, DeckState { battery: Some(Battery { percent: Some(8), ..battery }), ..deck }, |_| {});
-    add(LENGTH, deck, |bar| bar.pairing(Some(482_916), 0));
+    for pairing in [
+        Pairing::Open(Host::Bluetooth),
+        Pairing::Open(Host::Dongle),
+        Pairing::Passkey { typed: 3 },
+        Pairing::Passkey { typed: 6 },
+    ] {
+        add(LENGTH, DeckState { pairing: Some(pairing), ..deck }, |_| {});
+    }
     add(LENGTH, deck, |bar| bar.updating(Some(62), 0));
 
     let mut bar = Bar::new(LENGTH);

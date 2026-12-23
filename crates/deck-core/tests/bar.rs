@@ -14,7 +14,7 @@ use deck_core::{
         screens::{self, Screen},
         state::State,
     },
-    deck::{Battery, Charge, Host},
+    deck::{Battery, Charge, Host, Pairing},
     keyboard::{
         Key,
         hid::MediaKey,
@@ -309,17 +309,55 @@ fn a_low_battery_asks_once() {
 }
 
 #[test]
-fn pairing_is_answered_on_the_bar() {
-    for (x, answer) in [(1_500, true), (1_700, false)] {
-        let mut bar = bar();
-        let before = picture(&bar, 0);
-        bar.pairing(Some(482_916), 0);
-        tap(&mut bar, 500, 0);
-        assert_eq!(actions(&mut bar, 0), []);
-        tap(&mut bar, x, 0);
-        assert_eq!(actions(&mut bar, 0), [Action::Pair(answer)]);
-        assert!(picture(&bar, 0) == before, "the question is gone");
+fn a_passkey_shows_how_many_digits_are_typed() {
+    let mut bar = bar();
+    bar.deck(State::START.deck, 0);
+    let at_rest = picture(&bar, 0);
+    let digits = |bar: &Bar| {
+        let picture = picture(bar, 0);
+        (0..6_u16).filter(|digit| picture.at(156 + 1_048 + 64 * digit + 28, 30) == [244, 244, 245]).count()
+    };
+    let mut last = at_rest.clone();
+    for typed in 0..=6 {
+        bar.deck(pairing(Pairing::Passkey { typed }), 0);
+        assert_eq!(digits(&bar), usize::from(typed));
+        let shown = picture(&bar, 0);
+        assert!(shown != last, "{typed} digits look different from one less");
+        last = shown;
     }
+    bar.deck(State::START.deck, 0);
+    assert!(picture(&bar, 0) == at_rest, "the question is gone");
+}
+
+#[test]
+fn cancel_gives_up_pairing_like_escape() {
+    let mut bar = bar();
+    bar.deck(pairing(Pairing::Passkey { typed: 2 }), 0);
+    tap(&mut bar, 500, 0);
+    assert_eq!(actions(&mut bar, 0), [], "the text is no button");
+    tap(&mut bar, 1_700, 0);
+    assert_eq!(actions(&mut bar, 0), [Action::Held(Some(Press::Key(Key::ESCAPE))), Action::Held(None)]);
+}
+
+#[test]
+fn waiting_for_a_computer_keeps_the_bar_on() {
+    let mut bar = bar();
+    let hour = 3_600_000;
+    assert_eq!(bar.light(hour), Light::Off);
+    bar.deck(pairing(Pairing::Open(Host::Bluetooth)), hour);
+    let bluetooth = picture(&bar, hour);
+    assert!(matches!(bar.light(2 * hour), Light::On(_)));
+    bar.deck(pairing(Pairing::Open(Host::Dongle)), hour);
+    assert!(picture(&bar, hour) != bluetooth);
+    // Afterwards there is time to see how it went.
+    bar.deck(State::START.deck, 2 * hour);
+    assert!(matches!(bar.light(2 * hour), Light::On(_)));
+    assert_eq!(bar.light(3 * hour), Light::Off);
+}
+
+/// The deck while it pairs.
+const fn pairing(pairing: Pairing) -> DeckState {
+    DeckState { pairing: Some(pairing), ..State::START.deck }
 }
 
 #[test]
@@ -411,7 +449,7 @@ fn fn_brings_up_the_function_row_from_everywhere_but_not_over_a_question() {
         bar.show(screen);
         assert!(picture(&bar, 0) == row, "{screen:?}");
     }
-    bar.pairing(Some(1), 0);
+    bar.deck(DeckState { pairing: Some(Pairing::Open(Host::Bluetooth)), ..deck }, 0);
     assert!(picture(&bar, 0) != row);
 }
 
@@ -448,6 +486,10 @@ fn every_battery_state_and_no_battery_can_be_shown() {
 }
 
 fn any_deck() -> impl Strategy<Value = DeckState> {
+    let pairing = prop_oneof![
+        prop::sample::select(Host::ALL.to_vec()).prop_map(Pairing::Open),
+        any::<u8>().prop_map(|typed| Pairing::Passkey { typed }),
+    ];
     let battery =
         (prop::option::of(0..=100_u8), 0..CHARGES.len(), any::<(u16, i16, u16)>(), any::<Option<u16>>())
             .prop_map(|(percent, charge, (voltage_mv, current_ma, input_mv), minutes)| Battery {
@@ -458,16 +500,24 @@ fn any_deck() -> impl Strategy<Value = DeckState> {
                 input_mv,
                 minutes,
             });
-    (any::<(bool, bool, bool, bool, u8)>(), prop::option::of(battery), prop::option::of(0..Host::ALL.len()))
-        .prop_map(|((escape, with_fn, media_row, caps_lock, key_light), battery, host)| DeckState {
-            model: if escape { Model::A1990 } else { Model::A2141 },
-            layer: if with_fn { Layer::Fn } else { Layer::Base },
-            media_row,
-            caps_lock,
-            key_light,
-            battery,
-            host: host.map(|host| Host::ALL[host]),
-            ..State::START.deck
+    (
+        any::<(bool, bool, bool, bool, u8)>(),
+        prop::option::of(battery),
+        prop::option::of(0..Host::ALL.len()),
+        prop::option::weighted(0.2, pairing),
+    )
+        .prop_map(|((escape, with_fn, media_row, caps_lock, key_light), battery, host, pairing)| {
+            DeckState {
+                pairing,
+                model: if escape { Model::A1990 } else { Model::A2141 },
+                layer: if with_fn { Layer::Fn } else { Layer::Base },
+                media_row,
+                caps_lock,
+                key_light,
+                battery,
+                host: host.map(|host| Host::ALL[host]),
+                ..State::START.deck
+            }
         })
 }
 
@@ -475,7 +525,6 @@ fn any_deck() -> impl Strategy<Value = DeckState> {
 enum Event {
     Deck(DeckState),
     Show(usize),
-    Pairing(Option<u32>),
     Updating(Option<u8>),
     Touch(Contact),
     Wait(u64),
@@ -487,7 +536,6 @@ fn any_event() -> impl Strategy<Value = Event> {
     prop_oneof![
         2 => any_deck().prop_map(Event::Deck),
         2 => (0..SCREENS.len()).prop_map(Event::Show),
-        1 => any::<Option<u32>>().prop_map(Event::Pairing),
         1 => any::<Option<u8>>().prop_map(Event::Updating),
         8 => touch.prop_map(|(id, far, near, phase)| {
             Event::Touch(Contact { id, x: if far > 65_000 { far } else { near }, y: 0, phase })
@@ -512,7 +560,6 @@ proptest! {
             match event {
                 Event::Deck(deck) => bar.deck(deck, now),
                 Event::Show(screen) => bar.show(SCREENS[screen]),
-                Event::Pairing(code) => bar.pairing(code, now),
                 Event::Updating(percent) => bar.updating(percent, now),
                 Event::Touch(contact) => bar.touch(contact, now),
                 Event::Wait(time) => now += time,
