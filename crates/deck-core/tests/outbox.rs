@@ -1,7 +1,7 @@
 //! What reaches the computer when it is slow, asleep or not there.
 
 use deck_core::{
-    keyboard::hid::{KeyboardReport, MediaKey, PointerReport},
+    keyboard::hid::{KEYBOARD_ID, KeyboardReport, MEDIA_ID, MediaKey, POINTER_ID, PointerReport},
     outbox::{Outbox, Report},
 };
 
@@ -74,4 +74,27 @@ fn a_plain_computer_gets_whole_notches_and_loses_nothing() {
     outbox.set_fine_wheel(true);
     outbox.pointer(moved(0, 0, -50));
     assert_eq!(outbox.take(), Some(Report::Pointer(moved(0, 0, -50))));
+}
+
+#[test]
+fn the_dongle_reads_what_the_deck_sends() {
+    let keyboard = KeyboardReport { modifiers: 3, keys: [4, 5, 6, 7, 8, 9] };
+    let pointer = PointerReport { buttons: 5, x: -300, y: 301, wheel: -120, pan: 7 };
+    assert_eq!(Report::from_radio(KEYBOARD_ID, &keyboard.to_bytes()), Some(Report::Keyboard(keyboard)));
+    assert_eq!(Report::from_radio(POINTER_ID, &pointer.to_bytes()[1..]), Some(Report::Pointer(pointer)));
+    for key in [
+        None,
+        Some(MediaKey::BrightnessUp),
+        Some(MediaKey::BrightnessDown),
+        Some(MediaKey::NextTrack),
+        Some(MediaKey::PreviousTrack),
+        Some(MediaKey::PlayPause),
+        Some(MediaKey::Mute),
+        Some(MediaKey::VolumeUp),
+        Some(MediaKey::VolumeDown),
+    ] {
+        assert_eq!(Report::from_radio(MEDIA_ID, &MediaKey::report(key)[1..]), Some(Report::Media(key)));
+    }
+    assert_eq!(Report::from_radio(9, &[0; 8]), None);
+    assert_eq!(Report::from_radio(KEYBOARD_ID, &[0; 7]), None);
 }

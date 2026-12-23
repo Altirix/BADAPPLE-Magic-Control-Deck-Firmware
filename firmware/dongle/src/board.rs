@@ -3,14 +3,13 @@
 use embassy_nrf::{
     Peri, Peripherals, bind_interrupts,
     gpio::{AnyPin, Level, Output, OutputDrive},
-    peripherals, radio, saadc,
+    peripherals, saadc,
 };
 
 bind_interrupts!(
-    /// The interrupts and what handles them.
+    /// The interrupts and what handles them. The radio's and USB's are in each program.
     pub struct Irqs {
         SAADC => saadc::InterruptHandler;
-        RADIO => radio::InterruptHandler<peripherals::RADIO>;
     }
 );
 
@@ -37,7 +36,11 @@ pins! {
 pub struct Board {
     /// The LED.
     pub led: Output<'static>,
-    /// The radio.
+    /// USB.
+    pub usb: Peri<'static, peripherals::USBD>,
+    /// What Bluetooth needs, the chip's own flash included.
+    pub bluetooth: fw_nrf::bluetooth::Parts,
+    /// The radio, for its test.
     pub radio: Peri<'static, peripherals::RADIO>,
     /// The analogue converter.
     pub adc: Peri<'static, peripherals::SAADC>,
@@ -48,6 +51,12 @@ impl Board {
     #[must_use]
     pub fn new(p: Peripherals) -> Self {
         let pins = take_pins!(p);
-        Self { led: Output::new(pins.led, Level::Low, OutputDrive::Standard), radio: p.RADIO, adc: p.SAADC }
+        Self {
+            led: Output::new(pins.led, Level::Low, OutputDrive::Standard),
+            usb: p.USBD,
+            bluetooth: fw_nrf::bluetooth_parts!(p),
+            radio: p.RADIO,
+            adc: p.SAADC,
+        }
     }
 }

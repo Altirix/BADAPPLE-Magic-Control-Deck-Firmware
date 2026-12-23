@@ -19,8 +19,11 @@ embassy-nrf.workspace = true
 embassy-sync.workspace = true
 embassy-time.workspace = true
 fw-nrf.workspace = true
+nrf-mpsl.workspace = true
+nrf-sdc.workspace = true
 panic-probe.workspace = true
 static_cell.workspace = true
+trouble-host = { workspace = true, features = ["central", "gatt-client-notification-queue-size-16", "scan"] }
 
 [lints]
 workspace = true

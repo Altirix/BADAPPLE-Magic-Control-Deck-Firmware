@@ -4,7 +4,7 @@
 //! and the release of a key always arrives in the end.
 
 use crate::{
-    keyboard::hid::{KeyboardReport, MediaKey, PointerReport},
+    keyboard::hid::{KEYBOARD_ID, KeyboardReport, MEDIA_ID, MediaKey, POINTER_ID, PointerReport},
     trackpad::motion::{NOTCH, take},
 };
 
@@ -18,6 +18,19 @@ pub enum Report {
     Pointer(PointerReport),
     /// The media key held, or none.
     Media(Option<MediaKey>),
+}
+
+impl Report {
+    /// Reads what the deck sent over the radio, where the id comes apart from the bytes.
+    #[must_use]
+    pub fn from_radio(id: u8, bytes: &[u8]) -> Option<Self> {
+        match id {
+            KEYBOARD_ID => Some(Self::Keyboard(KeyboardReport::from_bytes(bytes.try_into().ok()?))),
+            POINTER_ID => Some(Self::Pointer(PointerReport::from_bytes(bytes.try_into().ok()?))),
+            MEDIA_ID => Some(Self::Media(MediaKey::from_bytes(bytes.try_into().ok()?))),
+            _ => None,
+        }
+    }
 }
 
 /// The media key held.
