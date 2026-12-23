@@ -27,6 +27,8 @@ pub enum Trouble {
     ReversedBattery,
     /// 5 blinks: only one of the A2141's two keyboard expanders answers.
     Keyboard,
+    /// 6 blinks: charging stopped to protect the battery.
+    Charging,
 }
 
 impl Trouble {
@@ -36,6 +38,7 @@ impl Trouble {
             Self::Battery => 3,
             Self::ReversedBattery => 4,
             Self::Keyboard => 5,
+            Self::Charging => 6,
         }
     }
 }

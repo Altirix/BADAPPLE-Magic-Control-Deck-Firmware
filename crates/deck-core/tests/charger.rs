@@ -47,6 +47,7 @@ fn measures_and_turns_the_converter_off_again() {
     assert_eq!((readings.vbat_mv, readings.vsys_mv, readings.vbus_mv), (11_400, 11_550, 20_000));
     assert_eq!(readings.ibat_ma, -100);
     assert_eq!(chip.borrow().get(0x2E) & 0x80, 0);
+    assert_eq!(chip.borrow().get(0x14), 0x16, "the discharge sensing is off again");
 }
 
 #[test]
@@ -215,6 +216,11 @@ const fn gauge_wanting(wanted_voltage_mv: u16) -> gauge::Readings {
         percent: 50,
         wanted_current_ma: 3_000,
         wanted_voltage_mv,
+        temperature_dc: Some(250),
+        full_mah: Some(7_000),
+        minutes_to_empty: Some(120),
+        minutes_to_full: Some(60),
+        alarms: gauge::Alarms::from_status(0),
     }
 }
 
@@ -252,7 +258,7 @@ fn an_apple_pack_gets_its_charge_voltage_first() {
     let (bus, chip) = board(3, 12_900, 13_100, 20_000);
     let mut charger = Bq25792::new(bus);
     let pack = Pack::Apple { charge_mv: 13_050 };
-    block_on(power::configure_charger(&mut charger, pack, Watchdog::Seconds40)).unwrap();
+    block_on(power::configure_charger(&mut charger, pack, 500, Watchdog::Seconds40)).unwrap();
     {
         let chip = chip.borrow();
         assert_eq!(chip.written.first(), Some(&0x01));
@@ -260,6 +266,7 @@ fn an_apple_pack_gets_its_charge_voltage_first() {
         assert!(!chip.charging_enabled());
         assert_eq!((chip.get(0x05), chip.get_word(0x06)), (48, 50));
         assert_eq!(chip.get(0x11) & 0x40, 0);
+        assert_eq!(chip.get(0x0E), 0x3F, "24 h");
     }
     block_on(power::check_pack(&mut charger, &mut Clock::default(), pack)).unwrap().unwrap();
     assert!(chip.borrow().charging_enabled());
@@ -269,8 +276,11 @@ fn an_apple_pack_gets_its_charge_voltage_first() {
 fn an_own_pack_keeps_the_chargers_default_voltage() {
     let (bus, chip) = board(2, 7_600, 7_800, 5_000);
     let mut charger = Bq25792::new(bus);
-    block_on(power::configure_charger(&mut charger, Pack::Own(Cells::Two), Watchdog::Seconds40)).unwrap();
+    block_on(power::configure_charger(&mut charger, Pack::Own(Cells::Two), 500, Watchdog::Seconds40))
+        .unwrap();
     assert!(!chip.borrow().written.contains(&0x01));
+    assert_eq!(chip.borrow().get_word(0x03), 50, "500 mA, not the charger's own 2 A");
+    assert_eq!(chip.borrow().get(0x0E), 0x3D, "12 h");
 }
 
 #[test]
@@ -287,16 +297,16 @@ fn a_pack_that_does_not_fit_is_not_charged() {
 #[test]
 fn a_bus_failure_at_any_point_never_leaves_charging_on() {
     let pack = Pack::Apple { charge_mv: 13_050 };
-    for transfers in 1..9 {
+    for transfers in 1..12 {
         let (bus, chip) = board(3, 12_000, 12_200, 20_000);
         chip.borrow_mut().set(0x0F, 0x82);
         bus.fail_after(transfers);
         let mut charger = Bq25792::new(bus.clone());
-        let result = block_on(power::configure_charger(&mut charger, pack, Watchdog::Seconds40));
+        let result = block_on(power::configure_charger(&mut charger, pack, 500, Watchdog::Seconds40));
         assert_eq!(result, Err(Error::Bus(BusError::Injected)), "after {transfers}");
         assert!(!chip.borrow().charging_enabled());
         bus.repair();
-        block_on(power::configure_charger(&mut charger, pack, Watchdog::Seconds40)).unwrap();
+        block_on(power::configure_charger(&mut charger, pack, 500, Watchdog::Seconds40)).unwrap();
     }
 }
 
@@ -340,7 +350,7 @@ fn the_charger_test_tells_the_faults_apart() {
 fn the_charger_test_does_not_start_charging() {
     let (bus, chip) = board(3, 11_400, 11_500, 20_000);
     block_on(check_charger(bus, &mut Clock::default()));
-    assert_eq!(chip.borrow().written, [0x2E]);
+    assert_eq!(chip.borrow().written, [0x14, 0x2E, 0x14]);
 }
 
 #[test]

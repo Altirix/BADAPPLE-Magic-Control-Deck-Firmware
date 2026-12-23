@@ -2,6 +2,7 @@
 
 use deck_core::{
     applespi::{Finger, Touches},
+    battery::Load,
     bq25792::{Cells, ChargeState, Measurements, Status},
     deck::{Battery, Charge, Deck, Effect, Host, Input},
     keyboard::{
@@ -272,11 +273,12 @@ fn battery_readings_are_put_in_plain_words() {
         vbus_present,
         power_good: true,
         watchdog_expired: false,
+        timer_expired: false,
         charge,
         faults_0: 0,
         faults_1: 0,
     };
-    let charging = battery(Cells::Three, now, status(true, ChargeState::Charging), None);
+    let charging = battery(Cells::Three, now, status(true, ChargeState::Charging), None, None);
     let expected = Battery {
         percent: Some(54),
         charge: Charge::Charging,
@@ -293,7 +295,7 @@ fn battery_readings_are_put_in_plain_words() {
         (false, ChargeState::Idle, Charge::Discharging),
     ];
     for (input, state, charge) in cases {
-        assert_eq!(battery(Cells::Three, now, status(input, state), None).charge, charge);
+        assert_eq!(battery(Cells::Three, now, status(input, state), None, None).charge, charge);
     }
 }
 
@@ -364,4 +366,24 @@ fn the_outbox_takes_any_report() {
         outbox.post(report);
         assert_eq!(outbox.take(), Some(report));
     }
+}
+
+#[test]
+fn the_lights_follow_what_the_battery_allows() {
+    let settings = Settings { key_light: 96, touch_bar_brightness: 160, ..Settings::default() };
+    let mut deck = Deck::new(settings);
+    let mut lights = |load| play(&mut deck, Input::Load(load));
+    let shine = |keys, bar| vec![Effect::KeyLight(keys), Effect::TouchBar(ToTouchBar::Brightness(bar))];
+    assert_eq!(lights(Load::Normal), []);
+    assert_eq!(lights(Load::Reduced), shine(32, 80));
+    assert_eq!(lights(Load::Reduced), []);
+    assert_eq!(lights(Load::Minimal), shine(0, 24));
+    // The user's own setting is kept, but waits. So does a Touch Bar that starts now.
+    assert_eq!(
+        play(&mut deck, Input::Command(Command::Light(200))),
+        [Effect::KeyLight(0), Effect::Save(Settings { key_light: 200, ..settings })]
+    );
+    assert_eq!(play(&mut deck, Input::TouchBarStarted), [Effect::TouchBar(ToTouchBar::Brightness(24))]);
+    assert_eq!(deck.load(), Load::Minimal);
+    assert_eq!(play(&mut deck, Input::Load(Load::Normal)), shine(200, 160));
 }
