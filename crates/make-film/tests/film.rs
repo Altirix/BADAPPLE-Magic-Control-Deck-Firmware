@@ -1,5 +1,5 @@
 //! What is packed plays back the same.
-#![expect(clippy::arithmetic_side_effects, clippy::indexing_slicing, reason = "a test may panic")]
+#![expect(clippy::arithmetic_side_effects, reason = "a test may panic")]
 
 use deck_core::film::{Film, HEADER, HEIGHT, NoFilm, Picture, Player, WIDTH};
 use make_film::{Packer, picture};

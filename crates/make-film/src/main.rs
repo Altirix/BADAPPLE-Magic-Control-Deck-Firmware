@@ -6,6 +6,7 @@ use std::{
     error::Error,
     fs,
     io::{ErrorKind, Read as _},
+    num::NonZero,
     path::Path,
     process::{Command, ExitCode, Stdio},
 };
@@ -15,7 +16,7 @@ use make_film::{Packer, picture};
 
 const USAGE: &str = "usage: cargo make-film VIDEO [PICTURES PER SECOND]";
 /// Pictures per second, unless the command names another number.
-const RATE: u32 = 15;
+const RATE: &str = "15";
 const TARGET: &str = "target/film.bin";
 /// Where the processor sees the flash.
 const FLASH: u32 = 0x1000_0000;
@@ -33,8 +34,8 @@ fn main() -> ExitCode {
 fn run() -> Result<(), Box<dyn Error>> {
     let mut arguments = env::args().skip(1);
     let video = arguments.next().ok_or(USAGE)?;
-    let rate = arguments.next().map_or(Ok(RATE), |rate| rate.parse()).map_err(|_| USAGE)?;
-    if rate == 0 || arguments.next().is_some() {
+    let rate: NonZero<u32> = arguments.next().as_deref().unwrap_or(RATE).parse().map_err(|_| USAGE)?;
+    if arguments.next().is_some() {
         return Err(USAGE.into());
     }
     if !Path::new(&video).is_file() {
@@ -46,7 +47,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     for picture in &pictures {
         packer.add(picture);
     }
-    let film = packer.finish(rate);
+    let film = packer.finish(rate.get());
 
     // Play it as the bar will.
     let opened = Film::open(&film).map_err(|_| "the film can't be opened: this is a fault in make-film")?;
@@ -81,7 +82,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 /// The video's pictures, cut to the shape of the bar's.
-fn pictures(video: &str, rate: u32) -> Result<Vec<deck_core::film::Picture>, Box<dyn Error>> {
+fn pictures(video: &str, rate: NonZero<u32>) -> Result<Vec<deck_core::film::Picture>, Box<dyn Error>> {
     let filter = format!(
         "fps={rate},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:flags=area,crop={WIDTH}:{HEIGHT},format=gray"
     );
@@ -89,9 +90,12 @@ fn pictures(video: &str, rate: u32) -> Result<Vec<deck_core::film::Picture>, Box
         .args(["-v", "error", "-nostdin", "-i", video, "-an", "-vf", &filter, "-f", "rawvideo", "-"])
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|error| match error.kind() {
-            ErrorKind::NotFound => "ffmpeg is missing. On Windows: winget install Gyan.FFmpeg".to_owned(),
-            _ => format!("ffmpeg: {error}"),
+        .map_err(|error| {
+            if error.kind() == ErrorKind::NotFound {
+                "ffmpeg is missing. On Windows: winget install Gyan.FFmpeg".to_owned()
+            } else {
+                format!("ffmpeg: {error}")
+            }
         })?;
     let mut grey = Vec::new();
     ffmpeg.stdout.take().ok_or("ffmpeg has no output")?.read_to_end(&mut grey)?;
