@@ -174,6 +174,7 @@ ran empty, only a charger does.
 | Charge current | What its gauge asks for, at most half its capacity an hour and 3 A | Half its capacity an hour, at most 2.5 A |
 | Discharge current | Its capacity in an hour, at most 3 A | The same, or what its data sheet says |
 | Charging by temperature | None below 0 °C or above 45 °C, a fifth of its capacity an hour below 10 °C | Not measured: the board has no sensor for it |
+| Charge voltage | What its gauge asks for, at most 13.05 V. No charge while it asks for less than 10.8 V | 4.2 V a cell |
 | Longest charge | 24 h | 12 h |
 
 **An own pack's capacity must be set** in `OWN_PACK` in `firmware/core/src/settings.rs`. Until then it is charged with
@@ -182,6 +183,13 @@ ran empty, only a charger does.
 Too much current, 50 °C or a low battery dims the lights and then switches them off. If the battery still gives half
 more than its limit, or reaches 60 °C, the deck switches off. Firmware looks every two seconds and can't disconnect the
 battery, so it is no short-circuit protection: an own pack must have its own protection circuit.
+
+A source too weak for the deck lets the battery run down with the cable in. The deck then saves power and switches off
+like without a cable, and starts again when the cable is plugged in anew.
+
+With a debug probe connected, a program that crashes stands still instead of restarting. After a panic the charger is
+off, but not after a hard fault, or when you stop the chip from a debugger: then unplug every charger and computer, as
+the charger goes on with its own limits.
 
 ### Measuring an own pack
 

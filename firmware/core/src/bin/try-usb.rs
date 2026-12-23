@@ -14,7 +14,6 @@ use fw_nrf::{
     Supply,
     usb::{self, CAPS_LOCK},
 };
-use panic_probe as _;
 
 bind_interrupts!(
     struct UsbIrqs {

@@ -82,6 +82,13 @@ fn wake_up_pins_match_the_schematic() {
     assert!(source.contains("P0.pin_cnf(26)") && pins["P0_26"] == "PWR_BTN_L");
 }
 
+#[test]
+fn a_panic_stops_charging_on_the_right_pins() {
+    let (source, pins) = (firmware("core"), netlist("core"));
+    assert!(source.contains("P1.outset().write(|out| out.set_pin(5, true))") && pins["P1_05"] == "CHG_CE_L");
+    assert!(source.contains("P1.outclr().write(|out| out.set_pin(2, true))") && pins["P1_02"] == "HAPTIC_EN");
+}
+
 fn sources(directory: &Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     for entry in fs::read_dir(directory).unwrap() {

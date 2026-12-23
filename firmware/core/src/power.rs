@@ -2,11 +2,12 @@
 
 use deck_core::{
     battery::{self, ChargeGuard, Hold, Limits, Load, LoadGuard},
-    bq25792::{Bq25792, Error, Measurements, Status, Watchdog},
+    bq25792::{Bq25792, Cells, Error, Measurements, Status, Watchdog},
     capacity::{CapacityTest, Phase, Reading},
     ch224q::{Ch224q, Source},
     deck,
     gauge::{Gauge, Readings},
+    keyboard::matrix::Matrix,
     power::{self, Cutoff, Pack, StartUp},
     selftest::{Model, PowerBus},
 };
@@ -130,7 +131,8 @@ impl Power {
         let gauge = Gauge::new(Device::new(self.bus)).read().await.ok();
         // The pack's own alarm counts like a voltage under the limit.
         let empty = gauge.is_some_and(|gauge| gauge.alarms.stop_discharging());
-        if memory.cutoff.sample(cells, if empty { 0 } else { now.vbat_mv }, status.vbus_present) {
+        let powered = battery::runs_from_input(status.vbus_present, now, gauge.as_ref());
+        if memory.cutoff.sample(cells, if empty { 0 } else { now.vbat_mv }, powered) {
             defmt::warn!("the battery is empty: {} mV", now.vbat_mv);
             self.finish_test().await;
             self.switch_off(WakeOn::Charger).await;
@@ -205,7 +207,9 @@ impl Power {
         if memory.running {
             return;
         }
-        if matches!(pack, Pack::Own(_)) {
+        // Never with three cells: an Apple pack's gauge may have missed its turn, or be plugged in later, and could
+        // not answer any more. The pack would be charged without its temperature.
+        if matches!(pack, Pack::Own(Cells::One | Cells::Two)) {
             self.bus.lock().await.go_fast();
         }
         self.rails.peripherals_on().await;
@@ -335,7 +339,17 @@ impl Power {
             self.pet();
             Timer::after_millis(50).await;
         }
+        self.pet();
+        if let Err(error) = power::park_charger(&mut Bq25792::new(Device::new(self.bus))).await {
+            defmt::warn!("the charger was not told that the deck goes off: {}", error);
+        }
+        // The A2141's expanders keep their supply, and would keep the caps-lock light on. An A1990 has none.
+        if Matrix::new(Device::new(self.bus), Device::new(self.bus)).init().await.is_err() {
+            defmt::debug!("no keyboard expanders");
+        }
         Timer::after(Duration::from_millis(50)).await;
+        // The other tasks still ran until now.
+        self.rails.all_off();
         system_off(wake)
     }
 }

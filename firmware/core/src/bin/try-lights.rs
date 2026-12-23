@@ -8,7 +8,6 @@ use embassy_executor::Spawner;
 use embassy_time::Timer;
 use fw_core::{bench, board::Board, keyboard::KeyLight, trackpad::Trackpad};
 use fw_nrf::Supply;
-use panic_probe as _;
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {

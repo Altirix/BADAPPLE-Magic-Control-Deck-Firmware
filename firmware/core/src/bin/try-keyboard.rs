@@ -17,7 +17,6 @@ use fw_core::{
     trackpad::Trackpad,
 };
 use fw_nrf::Supply;
-use panic_probe as _;
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {

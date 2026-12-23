@@ -6,7 +6,7 @@
 use crate::{
     bq25792::{Cells, Measurements, Status},
     gauge::Readings,
-    power::Pack,
+    power::{APPLE_PACK_MIN_MV, Pack},
 };
 
 /// The battery's copper on the core board, and the own-pack connector's three contacts.
@@ -25,6 +25,9 @@ const CHARGE_COLD_DC: i16 = 0;
 const CHARGE_HOT_DC: i16 = 450;
 /// Below this it is slow.
 const CHARGE_COOL_DC: i16 = 100;
+/// How far a pack may be over the voltage it asks for. Setting the charger that far under a pack stops its converter,
+/// and the deck would run from the battery.
+const OVER_WANTED_MV: u16 = 100;
 /// How far the temperature must come back before charging goes on.
 const CHARGE_BACK_DC: i16 = 30;
 /// Rounds without a fault before charging goes on.
@@ -37,6 +40,8 @@ const LOAD_OFF_DC: i16 = 600;
 /// Under load: on one cell haptic clicks pull the 3.3 V rail down from the first.
 const LOW_ONE_CELL_MV: u16 = 3_700;
 const LOW_CELL_MV: u16 = 3_550;
+/// With power on the input, the battery gives less than this unless the source is too weak.
+const HELPING_MA: u16 = 100;
 /// Rounds over the limit before the load is cut one step.
 const OVER_ROUNDS: u8 = 2;
 /// Rounds far over the limit, with the least load, before switching off.
@@ -158,7 +163,11 @@ impl ChargeGuard {
         if let Some(hold) = self.temperature {
             return Err(hold);
         }
-        if gauge.alarms.stop_charging() || gauge.wanted_current_ma < LEAST_CHARGE_MA {
+        if gauge.alarms.stop_charging()
+            || gauge.wanted_current_ma < LEAST_CHARGE_MA
+            || gauge.wanted_voltage_mv < APPLE_PACK_MIN_MV
+            || gauge.voltage_mv > gauge.wanted_voltage_mv.saturating_add(OVER_WANTED_MV)
+        {
             return Err(Hold::PackAsks);
         }
         let limit = match gauge.temperature_dc {
@@ -186,6 +195,12 @@ fn hold_for_temperature(before: Option<Hold>, now_dc: i16) -> Option<Hold> {
 pub fn discharge_ma(now: Measurements, gauge: Option<&Readings>) -> u16 {
     let out = |ma: i16| ma.min(0).unsigned_abs();
     out(now.ibat_ma).max(gauge.map_or(0, |gauge| out(gauge.current_ma)))
+}
+
+/// Whether the input carries the deck. With a weak source the battery helps out, and runs down with the cable in.
+#[must_use]
+pub fn runs_from_input(input_present: bool, now: Measurements, gauge: Option<&Readings>) -> bool {
+    input_present && discharge_ma(now, gauge) < HELPING_MA
 }
 
 /// How much the deck may draw.
@@ -223,13 +238,14 @@ impl LoadGuard {
         input_present: bool,
     ) -> Load {
         let draw = discharge_ma(now, gauge);
+        let powered = runs_from_input(input_present, now, gauge);
         let temperature = gauge.and_then(|gauge| gauge.temperature_dc);
         let severe = draw > limits.discharge.saturating_add(limits.discharge / 2)
             || temperature.is_some_and(|dc| dc >= LOAD_OFF_DC);
         self.over = if draw > limits.discharge { self.over.saturating_add(1) } else { 0 };
         self.severe = if severe && self.level >= Load::Minimal { self.severe.saturating_add(1) } else { 0 };
 
-        let floor = for_temperature(temperature, 0).max(for_voltage(cells, now.vbat_mv, input_present, 0));
+        let floor = for_temperature(temperature, 0).max(for_voltage(cells, now.vbat_mv, powered, 0));
         let mut level = self.level.max(floor);
         if self.over >= OVER_ROUNDS {
             self.over = 0;
@@ -244,7 +260,7 @@ impl LoadGuard {
         }
 
         // Back up only from well inside every limit, or the load would go up and down for ever.
-        let floor = for_temperature(temperature, 50).max(for_voltage(cells, now.vbat_mv, input_present, 50));
+        let floor = for_temperature(temperature, 50).max(for_voltage(cells, now.vbat_mv, powered, 50));
         let calm = level == self.level
             && floor < level
             && u32::from(draw).saturating_mul(5) <= u32::from(limits.discharge).saturating_mul(4);
@@ -272,9 +288,9 @@ fn for_temperature(now_dc: Option<i16>, margin: i16) -> Load {
 }
 
 /// The least cut for a battery voltage, `margin` millivolts a cell early.
-fn for_voltage(cells: Cells, vbat_mv: u16, input_present: bool, margin: u16) -> Load {
+fn for_voltage(cells: Cells, vbat_mv: u16, powered: bool, margin: u16) -> Load {
     let below = |cell_mv: u16| vbat_mv < cells.count().saturating_mul(cell_mv.saturating_add(margin));
-    if input_present {
+    if powered {
         Load::Normal
     } else if below(LOW_CELL_MV) {
         Load::Minimal

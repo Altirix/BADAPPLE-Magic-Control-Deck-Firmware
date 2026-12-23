@@ -10,7 +10,6 @@ use embassy_nrf::{bind_interrupts, gpio::Level, peripherals, radio::ieee802154::
 use embassy_time::Timer;
 use fw_core::board::Board;
 use fw_nrf::{Supply, radio};
-use panic_probe as _;
 
 bind_interrupts!(
     struct RadioIrqs {
