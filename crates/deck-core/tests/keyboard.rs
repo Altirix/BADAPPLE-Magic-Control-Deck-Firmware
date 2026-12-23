@@ -13,7 +13,8 @@ use deck_core::{
         Key, KeySet,
         debounce::Debouncer,
         hid::{KEYBOARD_DESCRIPTOR, KeyboardReport, MediaKey, POINTER_AND_MEDIA_DESCRIPTOR, PointerReport},
-        keymap::{Options, resolve},
+        keymap::{Layer, Options, Output, action},
+        layers::{Layers, TAP_LENGTH, TAP_WITHIN},
         matrix::{A2141_LAYOUT, COLUMNS, Contacts, EXPANDER_A, EXPANDER_B, Layout, Matrix, Position, ROWS},
     },
     selftest::{Model, Outcome, PowerBus, Reason, check_matrix},
@@ -36,6 +37,11 @@ fn keyboard() -> (Bus, Rc<RefCell<Keyboard>>, Matrix<Bus>) {
 
 fn held(keys: &[Key]) -> KeySet {
     keys.iter().copied().collect()
+}
+
+/// What the keys give when they are pressed together out of nothing.
+fn resolve(held: &KeySet, options: Options) -> Output {
+    Layers::new().update(held, options, 0)
 }
 
 #[test]
@@ -209,7 +215,7 @@ fn the_expanders_tell_the_model() {
 
 #[test]
 fn fn_changes_the_arrows_and_the_function_row() {
-    let plain = Options { swap_command_and_option: false, media_first: false };
+    let plain = Options { swap_command_and_option: false, media_first: false, caps_lock_layer: true };
     let with_fn = |key| {
         let mut set = held(&[key]);
         set.fn_held = true;
@@ -299,4 +305,190 @@ fn descriptors_match_the_reports() {
     assert_eq!(input_bits(KEYBOARD_DESCRIPTOR), ([(0, 8 * 8)].into(), 0));
     // One byte less than each report: the id is not in the descriptor's count.
     assert_eq!(input_bits(POINTER_AND_MEDIA_DESCRIPTOR), ([(1, 9 * 8), (2, 2 * 8)].into(), 0));
+}
+
+/// Layers with a clock that moves 10 ms with every change of the keys.
+struct Typist {
+    layers: Layers,
+    now: u64,
+}
+
+impl Typist {
+    const fn new() -> Self {
+        Self { layers: Layers::new(), now: 0 }
+    }
+
+    fn hold(&mut self, keys: &[Key]) -> KeySet {
+        self.now += 10;
+        self.layers.update(&held(keys), Options::default(), self.now).keys
+    }
+
+    /// Presses a key with the layer's key held, and lets go of both.
+    fn on_navigation(&mut self, key: Key) -> KeySet {
+        self.hold(&[Key::CAPS_LOCK]);
+        let output = self.hold(&[Key::CAPS_LOCK, key]);
+        self.hold(&[Key::CAPS_LOCK]);
+        assert_eq!(self.hold(&[]), KeySet::EMPTY, "using the layer is not a tap");
+        output
+    }
+}
+
+const CAPS: Key = Key::CAPS_LOCK;
+const J: Key = Key(0x0D);
+
+#[test]
+fn caps_lock_held_gives_the_navigation_layer() {
+    let mut typist = Typist::new();
+    let pairs = [
+        (Key(0x0B), Key::LEFT),
+        (J, Key::DOWN),
+        (Key(0x0E), Key::UP),
+        (Key(0x0F), Key::RIGHT),
+        (Key(0x1C), Key::HOME),
+        (Key(0x18), Key::PAGE_DOWN),
+        (Key(0x0C), Key::PAGE_UP),
+        (Key(0x12), Key::END),
+        (Key(0x1E), Key::F1),
+        (Key(0x27), Key(0x43)),
+        (Key(0x2D), Key(0x44)),
+        (Key(0x2E), Key::F12),
+        (Key::BACKSPACE, Key::DELETE),
+        (Key::ENTER, Key::INSERT),
+        (A, A),
+        (Key::LEFT_SHIFT, Key::LEFT_SHIFT),
+        (Key::LEFT_ALT, Key::LEFT_GUI),
+    ];
+    for (key, other) in pairs {
+        assert_eq!(typist.on_navigation(key), held(&[other]));
+        assert_eq!(typist.layers.active(), Layer::Base);
+    }
+}
+
+#[test]
+fn a_tap_of_caps_lock_is_caps_lock() {
+    let mut layers = Layers::new();
+    assert_eq!(layers.update(&held(&[CAPS]), Options::default(), 1000).keys, KeySet::EMPTY);
+    assert_eq!(layers.active(), Layer::Navigation);
+    let released = 1000 + TAP_WITHIN;
+    assert_eq!(layers.update(&KeySet::EMPTY, Options::default(), released).keys, held(&[CAPS]));
+    assert_eq!(layers.next_update(), Some(released + TAP_LENGTH));
+    // Typing goes on meanwhile.
+    assert_eq!(layers.update(&held(&[A]), Options::default(), released + 1).keys, held(&[CAPS, A]));
+    assert_eq!(layers.update(&held(&[A]), Options::default(), released + TAP_LENGTH).keys, held(&[A]));
+    assert_eq!(layers.next_update(), None);
+}
+
+#[test]
+fn a_long_press_of_caps_lock_alone_does_nothing() {
+    let mut layers = Layers::new();
+    layers.update(&held(&[CAPS]), Options::default(), 0);
+    assert_eq!(layers.update(&KeySet::EMPTY, Options::default(), TAP_WITHIN + 1), Output::default());
+    assert_eq!(layers.next_update(), None);
+}
+
+#[test]
+fn two_quick_taps_reach_the_computer_as_two() {
+    let mut typist = Typist::new();
+    typist.hold(&[CAPS]);
+    assert_eq!(typist.hold(&[]), held(&[CAPS]));
+    assert_eq!(typist.hold(&[CAPS]), KeySet::EMPTY);
+    assert_eq!(typist.hold(&[]), held(&[CAPS]));
+}
+
+#[test]
+fn a_key_keeps_the_meaning_it_was_pressed_with() {
+    let mut typist = Typist::new();
+    typist.hold(&[CAPS]);
+    typist.hold(&[CAPS, J]);
+    assert_eq!(typist.hold(&[J]), held(&[Key::DOWN]), "the layer key went up first");
+    assert_eq!(typist.hold(&[]), KeySet::EMPTY);
+    typist.hold(&[J]);
+    assert_eq!(typist.hold(&[J, CAPS]), held(&[J]), "the layer key came second");
+}
+
+#[test]
+fn the_numbers_stay_on_until_switched_off() {
+    let mut typist = Typist::new();
+    let pad = [
+        (0x24, 0x24),
+        (0x25, 0x25),
+        (0x26, 0x26),
+        (0x18, 0x21),
+        (0x0C, 0x22),
+        (0x12, 0x23),
+        (0x0D, 0x1E),
+        (0x0E, 0x1F),
+        (0x0F, 0x20),
+        (0x10, 0x27),
+        (0x27, 0x54),
+        (0x13, 0x55),
+        (0x33, 0x56),
+        (0x38, 0x57),
+        (0x37, 0x37),
+        (0x04, 0x04),
+    ];
+    assert_eq!(typist.on_navigation(Key::TAB), KeySet::EMPTY);
+    assert_eq!(typist.layers.active(), Layer::Numbers);
+    for (key, other) in pad {
+        assert_eq!(typist.hold(&[Key(key)]), held(&[Key(other)]));
+        typist.hold(&[]);
+    }
+    assert_eq!(typist.on_navigation(J), held(&[Key::DOWN]), "navigation is still there on top");
+    typist.on_navigation(Key::TAB);
+    assert_eq!(typist.hold(&[J]), held(&[J]));
+}
+
+#[test]
+fn a_tap_of_caps_lock_leaves_the_numbers() {
+    let mut typist = Typist::new();
+    typist.on_navigation(Key::TAB);
+    typist.hold(&[CAPS]);
+    assert_eq!(typist.hold(&[]), KeySet::EMPTY, "the computer sees no caps lock");
+    assert_eq!(typist.layers.active(), Layer::Base);
+}
+
+#[test]
+fn fn_wins_over_the_other_layers() {
+    let mut layers = Layers::new();
+    let mut keys = held(&[CAPS, Key::LEFT]);
+    keys.fn_held = true;
+    assert_eq!(layers.update(&keys, Options::default(), 0).keys, held(&[Key::HOME]));
+    assert_eq!(layers.active(), Layer::Fn);
+}
+
+#[test]
+fn the_function_row_is_the_same_on_every_layer_but_fn() {
+    for media_first in [false, true] {
+        let options = Options { media_first, ..Options::default() };
+        for code in 0x3A..=0x45 {
+            let on = |layer| action(layer, Key(code), options);
+            assert_eq!(on(Layer::Navigation), on(Layer::Base));
+            assert_eq!(on(Layer::Numbers), on(Layer::Base));
+        }
+    }
+}
+
+#[test]
+fn caps_lock_can_stay_a_plain_key() {
+    let mut layers = Layers::default();
+    let plain = Options { caps_lock_layer: false, ..Options::default() };
+    assert_eq!(layers.update(&held(&[CAPS, J]), plain, 0).keys, held(&[CAPS, J]));
+    assert_eq!(layers.active(), Layer::Base);
+}
+
+proptest! {
+    #[test]
+    fn nothing_stays_held(steps in proptest::collection::vec((btree_set(1_u8..=255, 0..5), any::<bool>(), 0_u64..300), 0..40)) {
+        let mut layers = Layers::new();
+        let mut now = 0;
+        for (codes, fn_held, pause) in steps {
+            now += pause;
+            let mut keys: KeySet = codes.into_iter().map(Key).collect();
+            keys.fn_held = fn_held;
+            layers.update(&keys, Options::default(), now);
+        }
+        layers.update(&KeySet::EMPTY, Options::default(), now);
+        prop_assert_eq!(layers.update(&KeySet::EMPTY, Options::default(), now + TAP_LENGTH), Output::default());
+        prop_assert_eq!(layers.next_update(), None);
+    }
 }

@@ -8,7 +8,8 @@ use deck_core::{
     keyboard::{
         Key, KeySet,
         hid::{KeyboardReport, MediaKey, PointerReport},
-        keymap::Command,
+        keymap::{Command, Layer},
+        layers::{TAP_LENGTH, TAP_WITHIN},
     },
     link::{DeckState, Press, ToTouchBar},
     outbox::{Outbox, Report},
@@ -200,6 +201,29 @@ fn a_held_light_key_repeats_until_it_is_let_go() {
 }
 
 #[test]
+fn a_tap_of_caps_lock_ends_by_itself() {
+    let mut deck = on(&[Host::Usb]);
+    let mut at = |now, input| {
+        let mut effects = Vec::new();
+        deck.handle(now, input, &mut |effect| effects.push(effect));
+        (told(&effects), deck.next_tick())
+    };
+    assert_eq!(at(0, keys(&[Key::CAPS_LOCK])), (vec![], None));
+    let end = TAP_WITHIN + TAP_LENGTH;
+    assert_eq!(at(TAP_WITHIN, keys(&[])), (vec![(Host::Usb, typed(0x39))], Some(end)));
+    assert_eq!(at(end, Input::Tick), (vec![(Host::Usb, NOTHING)], None));
+}
+
+#[test]
+fn a_tap_of_caps_lock_does_not_follow_to_another_computer() {
+    let mut deck = on(&[Host::Dongle]);
+    play(&mut deck, keys(&[Key::CAPS_LOCK]));
+    play(&mut deck, Input::Connected(Host::Usb, true));
+    assert_eq!(told(&play(&mut deck, keys(&[]))), []);
+    assert_eq!(deck.next_tick(), None);
+}
+
+#[test]
 fn the_touch_bar_sends_media_keys_shortcuts_and_commands() {
     let mut deck = on(&[Host::Usb]);
     let press = |press| Input::TouchBar(Some(press));
@@ -237,6 +261,7 @@ fn the_touch_bar_hears_everything_it_shows() {
     let mut deck = on(&[Host::Usb]);
     let mut expected = DeckState {
         model: Model::A1990,
+        layer: Layer::Base,
         media_row: false,
         caps_lock: false,
         modifiers: 0,
@@ -249,8 +274,17 @@ fn the_touch_bar_hears_everything_it_shows() {
     assert_eq!((state(&effects), effects.contains(&Effect::KeyLight(96))), (Some(expected), true));
 
     expected.media_row = true;
+    expected.layer = Layer::Fn;
     assert_eq!(state(&play(&mut deck, with_fn(&[]))), Some(expected));
     expected.media_row = false;
+    expected.layer = Layer::Navigation;
+    assert_eq!(state(&play(&mut deck, keys(&[Key::CAPS_LOCK]))), Some(expected));
+    play(&mut deck, keys(&[Key::CAPS_LOCK, Key::TAB]));
+    expected.layer = Layer::Numbers;
+    assert_eq!(state(&play(&mut deck, keys(&[]))), Some(expected));
+    play(&mut deck, keys(&[Key::CAPS_LOCK, Key::TAB]));
+    expected.layer = Layer::Base;
+    assert_eq!(state(&play(&mut deck, keys(&[]))), Some(expected));
     expected.modifiers = 2;
     assert_eq!(state(&play(&mut deck, keys(&[Key::LEFT_SHIFT]))), Some(expected));
     expected.battery = Some(Battery {
@@ -377,7 +411,8 @@ fn the_click_is_set_with_fn_and_two_fingers_and_remembered() {
 
 fn any_input() -> impl Strategy<Value = Input> {
     let host = || proptest::sample::select(Host::ALL.to_vec());
-    let key = proptest::sample::select(vec![0x04, 0x05, 0x1E, 0x1F, 0x20, 0x27, 0x3A, 0x3E, 0x3F, 0xE1]);
+    let key =
+        proptest::sample::select(vec![0x04, 0x05, 0x1E, 0x1F, 0x20, 0x27, 0x3A, 0x39, 0x3E, 0x3F, 0xE1]);
     prop_oneof![
         (proptest::collection::vec(key, 0..3), any::<bool>()).prop_map(|(codes, fn_held)| {
             let mut set: KeySet = codes.into_iter().map(Key).collect();
@@ -402,7 +437,7 @@ proptest! {
         let mut held: Vec<(Host, Report)> = Vec::new();
         let let_go =
             [Input::TouchBar(None), keys(&[]), click(false), Input::Touches(Touches::default())];
-        // Time for the gestures to finish.
+        // Time for the gestures and the layers to finish.
         let ticks = core::iter::repeat_n(Input::Tick, 60);
         for (step, input) in story.into_iter().chain(let_go).chain(ticks).enumerate() {
             let now = u64::try_from(step).unwrap().saturating_mul(50);

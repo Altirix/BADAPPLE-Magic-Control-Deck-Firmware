@@ -12,7 +12,8 @@ use crate::{
     keyboard::{
         Key, KeySet,
         hid::{KeyboardReport, PointerReport},
-        keymap::{self, Command, Output},
+        keymap::{Command, Output},
+        layers::Layers,
     },
     link::{DeckState, Press, ToTouchBar},
     outbox::Report,
@@ -171,6 +172,7 @@ pub struct Deck {
     settings: Settings,
     model: Option<Model>,
     keyboard: KeySet,
+    layers: Layers,
     touch_bar: Option<Press>,
     trackpad: Engine,
     /// What the trackpad's gestures hold, and when its engine wants to go on.
@@ -199,6 +201,7 @@ impl Deck {
             settings,
             model: None,
             keyboard: KeySet::EMPTY,
+            layers: Layers::new(),
             touch_bar: None,
             trackpad: Engine::new(),
             gesture: trackpad::Response::default(),
@@ -243,7 +246,7 @@ impl Deck {
     /// When to come back with [`Input::Tick`] if nothing else happens before. It may change with every input.
     #[must_use]
     pub fn next_tick(&self) -> Option<u64> {
-        self.repeat_at.into_iter().chain(self.gesture.wake_at).min()
+        self.repeat_at.into_iter().chain(self.layers.next_update()).chain(self.gesture.wake_at).min()
     }
 
     /// Takes one input, and hands every effect to `out` in order. `now` is in milliseconds and never goes back.
@@ -295,6 +298,9 @@ impl Deck {
                 if self.gesture.wake_at.is_some_and(|at| at <= now) {
                     let response = self.trackpad.tick(now, &TRACKPAD);
                     self.fingers_did(now, response, out);
+                }
+                if self.layers.next_update().is_some_and(|at| at <= now) {
+                    self.keys_changed(now, out);
                 }
                 if self.repeat_at.is_some_and(|at| at <= now)
                     && let Some(command) = self.told.command
@@ -358,11 +364,9 @@ impl Deck {
             held.insert(key);
         }
         self.waiting_for_release &= !held.is_empty() || self.touch_bar.is_some();
-        let mut now = if self.waiting_for_release {
-            Output::default()
-        } else {
-            keymap::resolve(&held, self.settings.keyboard)
-        };
+        // The layers see every change, so that they know what is still held once this wait is over.
+        let resolved = self.layers.update(&held, self.settings.keyboard, time);
+        let mut now = if self.waiting_for_release { Output::default() } else { resolved };
         if !self.waiting_for_release {
             for key in self.gesture.keys.iter() {
                 now.keys.insert(key);
@@ -449,6 +453,7 @@ impl Deck {
             }
         }
         self.host = choice;
+        self.layers.forget_tap();
         self.waiting_for_release = !self.keyboard.is_empty() || self.touch_bar.is_some();
         // Keep the command that is held, or it would run again.
         self.told = Output { command: self.told.command, ..Output::default() };
@@ -464,6 +469,7 @@ impl Deck {
         let Some(model) = self.model else { return };
         let state = DeckState {
             model,
+            layer: self.layers.active(),
             media_row: self.keyboard.fn_held != self.settings.keyboard.media_first,
             caps_lock,
             modifiers: KeyboardReport::new(&self.told.keys).modifiers,

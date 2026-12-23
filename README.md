@@ -97,6 +97,20 @@ When everything passes, load it:
 cargo deck
 ```
 
+## Keyboard layers
+
+| Layer | How | What changes |
+|---|---|---|
+| Fn | Hold Fn | Arrows become Home, End, Page Up and Page Down. Backspace is Delete, Enter is Insert. F-keys and media keys trade places |
+| Navigation | Hold caps lock | H J K L are ← ↓ ↑ →. Y U I O are Home, Page Down, Page Up and End. `1` to `=` are F1 to F12. Backspace is Delete, Enter is Insert |
+| Numbers | Caps lock + Tab, stays on | U I O are 4 5 6, J K L are 1 2 3, M is 0. `0` is /, P is *, `;` is - and `/` is + |
+
+A short press of caps lock is still caps lock. With the numbers on, it switches them off instead. Keys that a layer
+doesn't change keep working, so Shift with Navigation selects text.
+
+The layers are in `crates/deck-core/src/keyboard/keymap.rs`. `caps_lock_layer: false` in its
+`Options::default` makes caps lock a plain key again.
+
 ## The core's status LED
 
 | LED | Meaning |
