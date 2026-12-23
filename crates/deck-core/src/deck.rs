@@ -43,7 +43,7 @@ const PAIR_AFTER: u64 = 3_000;
 /// How often the Touch Bar hears that the deck is in use, in milliseconds.
 const IN_USE_EVERY: u64 = 10_000;
 /// Digits of a Bluetooth passkey.
-const PASSKEY_DIGITS: u8 = 6;
+pub const PASSKEY_DIGITS: u8 = 6;
 
 /// A way to a computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

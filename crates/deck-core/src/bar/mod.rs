@@ -70,8 +70,6 @@ pub enum Action {
     Command(Command),
     /// Set the bar's brightness, 0 to 255.
     Brightness(u8),
-    /// The answer to the pairing question.
-    Pair(bool),
 }
 
 /// How bright the bar should be now.
@@ -168,6 +166,7 @@ impl Bar {
         if (low && !state::is_low(before.battery))
             || deck.layer != before.layer
             || deck.modifiers != before.modifiers
+            || deck.pairing != before.pairing
         {
             self.used = now;
         }
@@ -176,12 +175,6 @@ impl Bar {
     /// Takes the brightness the user set, 0 to 255.
     pub const fn brightness(&mut self, level: u8) {
         self.state.brightness = level;
-    }
-
-    /// Asks whether a computer that wants to pair shows this six-digit code, or stops asking.
-    pub const fn pairing(&mut self, code: Option<u32>, now: u64) {
-        self.state.pairing = code;
-        self.used = now;
     }
 
     /// Shows how far a firmware update is, in percent, or that there is none.
@@ -204,7 +197,7 @@ impl Bar {
     #[must_use]
     pub fn light(&self, now: u64) -> Light {
         let level = self.state.brightness.max(screens::MIN_BRIGHTNESS);
-        let busy = self.state.updating.is_some() || self.state.pairing.is_some() || self.time_up;
+        let busy = self.state.updating.is_some() || self.state.deck.pairing.is_some() || self.time_up;
         match now.saturating_sub(self.used) {
             _ if busy => Light::On(level),
             0..DIM_AFTER_MS => Light::On(level),
@@ -350,7 +343,6 @@ impl Bar {
             | Role::Once(_)
             | Role::Go(_)
             | Role::Use(_)
-            | Role::Pair(_)
             | Role::Dismiss
             | Role::TimerStartStop
             | Role::TimerLonger
@@ -373,10 +365,6 @@ impl Bar {
             Role::Once(press) => self.press_once(press),
             Role::Go(screen) => self.screen = screen,
             Role::Use(host) => self.send(Action::Command(Command::Use(host))),
-            Role::Pair(yes) => {
-                self.state.pairing = None;
-                self.send(Action::Pair(yes));
-            }
             Role::Dismiss if self.time_up => self.time_up = false,
             Role::Dismiss => self.low_dismissed = true,
             Role::TimerStartStop => {

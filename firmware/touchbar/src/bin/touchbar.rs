@@ -145,8 +145,6 @@ impl Program {
                     self.brightness = level;
                     self.link.send(FromTouchBar::Command(Command::BarBrightness(level))).await?;
                 }
-                // Nothing asks the question yet: the bar has no screen for how the deck pairs.
-                Action::Pair(_) => defmt::warn!("an answer to a pairing question nobody asked"),
             }
         }
         self.show().await;
