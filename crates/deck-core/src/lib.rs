@@ -12,6 +12,7 @@ pub mod bq25792;
 pub mod capacity;
 pub mod ch224q;
 pub mod deck;
+pub mod film;
 pub mod gauge;
 pub mod keyboard;
 pub mod link;

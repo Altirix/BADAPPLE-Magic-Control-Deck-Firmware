@@ -12,7 +12,7 @@ use deck_core::{
     keyboard::{
         Key,
         hid::MediaKey,
-        keymap::{Command, Layer},
+        keymap::{Command, Layer, Secret},
     },
     link::{
         DeckState, FromTouchBar, Link, MAX_FRAME, PROTOCOL, Press, Receiver, ToTouchBar, TouchBarCheck,
@@ -28,6 +28,7 @@ use proptest::prelude::*;
 /// The numbers that take the most bytes.
 const FULLEST: DeckState = DeckState {
     updating: Some(100),
+    secret: Some(Secret::BadApple),
     model: Model::A2141,
     layer: Layer::Numbers,
     fn_held: true,
@@ -66,6 +67,7 @@ fn messages() -> Vec<FromTouchBar> {
         FromTouchBar::Held(Some(Press::Media(MediaKey::Mute))),
         FromTouchBar::Held(Some(Press::Shortcut { modifiers: 255, key: Key(255) })),
         FromTouchBar::Command(Command::Light(255)),
+        FromTouchBar::Command(Command::Secret(Secret::BadApple)),
         FromTouchBar::Command(Command::Use(Host::Bluetooth)),
         FromTouchBar::SelfTestDone,
     ]

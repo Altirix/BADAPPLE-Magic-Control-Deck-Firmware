@@ -58,6 +58,16 @@ pub enum Command {
     UseBest,
     /// Pair with a new dongle or Bluetooth computer, which takes the place of the old one.
     Pair(Host),
+    /// Show this secret screen on the Touch Bar, or leave it if it is on.
+    Secret(Secret),
+}
+
+/// A screen of the Touch Bar that only a key combination leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Secret {
+    /// The film in the Touch Bar's flash.
+    BadApple,
 }
 
 /// A set of meanings for the keys.
@@ -104,6 +114,16 @@ pub fn action(layer: Layer, key: Key, options: Options) -> Action {
         }
     };
     here.unwrap_or_else(|| Action::Key(if options.swap_command_and_option { swapped(key) } else { key }))
+}
+
+/// Fn and Shift with a letter lead to the secret screens.
+#[must_use]
+pub const fn secret(key: Key) -> Option<Secret> {
+    match key {
+        // A.
+        Key(0x04) => Some(Secret::BadApple),
+        _ => None,
+    }
 }
 
 const fn with_fn(key: Key) -> Option<Key> {

@@ -8,7 +8,7 @@ use deck_core::{
     keyboard::{
         Key, KeySet,
         hid::{KeyboardReport, MediaKey, PointerReport},
-        keymap::{Command, Layer},
+        keymap::{Command, Layer, Secret},
         layers::{TAP_LENGTH, TAP_WITHIN},
     },
     link::{DeckState, Press, ToTouchBar},
@@ -334,6 +334,29 @@ fn the_touch_bar_sets_its_own_brightness_for_good() {
 }
 
 #[test]
+fn fn_shift_a_starts_the_film_and_stops_it() {
+    let mut deck = on(&[Host::Usb]);
+    play(&mut deck, Input::Ready(Model::A1990));
+    let secret = |effects: &[Effect]| {
+        effects.iter().rev().find_map(|effect| {
+            if let Effect::TouchBar(ToTouchBar::State(state)) = effect { Some(state.secret) } else { None }
+        })
+    };
+    let typed_a = |effects: &[Effect]| effects.contains(&Effect::Tell(Host::Usb, typed(4)));
+
+    play(&mut deck, with_fn(&[Key::LEFT_SHIFT]));
+    assert_eq!(secret(&play(&mut deck, with_fn(&[Key::LEFT_SHIFT, A]))), Some(Some(Secret::BadApple)));
+    // Held, it does nothing more, and whichever key goes first, the computer sees no letter.
+    assert_eq!(play(&mut deck, with_fn(&[Key::LEFT_SHIFT, A])), []);
+    let effects = play(&mut deck, keys(&[A]));
+    assert_eq!((secret(&effects), typed_a(&effects)), (Some(Some(Secret::BadApple)), false));
+    play(&mut deck, keys(&[]));
+    assert!(typed_a(&play(&mut deck, keys(&[A]))), "A alone is a letter");
+    play(&mut deck, keys(&[]));
+    assert_eq!(secret(&play(&mut deck, with_fn(&[Key::RIGHT_SHIFT, A]))), Some(None));
+}
+
+#[test]
 fn the_touch_bar_hears_everything_it_shows() {
     let state = |effects: &[Effect]| {
         effects.iter().find_map(|effect| {
@@ -343,6 +366,7 @@ fn the_touch_bar_hears_everything_it_shows() {
     let mut deck = on(&[Host::Usb]);
     let mut expected = DeckState {
         updating: None,
+        secret: None,
         model: Model::A1990,
         layer: Layer::Base,
         fn_held: false,

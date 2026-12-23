@@ -15,14 +15,14 @@ use crate::{
     keyboard::{
         Key,
         hid::MediaKey,
-        keymap::{Command, Layer},
+        keymap::{Command, Layer, Secret},
     },
     selftest::{Model, Outcome},
     update,
 };
 
 /// Raise this with every change to the messages. Two sides that differ say so and don't go on.
-pub const PROTOCOL: u8 = 5;
+pub const PROTOCOL: u8 = 6;
 /// The link's speed.
 pub const BAUD: u32 = 460_800;
 /// Longest encoded frame, with its zero.
@@ -59,6 +59,8 @@ pub struct DeckState {
     pub pairing: Option<Pairing>,
     /// A new program is on its way into the deck: how much of it is there, in percent.
     pub updating: Option<u8>,
+    /// The secret screen that is on.
+    pub secret: Option<Secret>,
 }
 
 /// From the nRF52840 to the RP2354A.

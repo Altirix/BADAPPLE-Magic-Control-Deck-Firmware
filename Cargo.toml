@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "firmware/*"]
 # What `cargo test` and `cargo clippy` run on the host. The firmware crates only build for their own chip.
-default-members = ["crates/board-check", "crates/deck-core", "crates/deck-sim", "crates/update-deck"]
+default-members = ["crates/board-check", "crates/deck-core", "crates/deck-sim", "crates/make-film", "crates/update-deck"]
 
 [workspace.package]
 version = "0.1.0"

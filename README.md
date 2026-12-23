@@ -138,6 +138,21 @@ board: that it works on these bars, and that touch works without the bar's own c
 you have one). The Mac kept the calibration in its own memory, and there is an I2C memory for it on the bar's bus, at
 address 0x50; `try-touch` prints what is in it.
 
+## The secret screen
+
+Fn + Shift + A turns the whole Touch Bar into a strip of film, each picture one behind the picture next to it, and the
+same keys turn it back. The newest picture goes to your finger.
+
+The film is not in this repository, for it isn't ours to publish. Pack your own copy of the video. This needs ffmpeg
+(`winget install Gyan.FFmpeg`):
+
+```powershell
+cargo make-film bad-apple.webm
+```
+
+It writes `target/film.bin`, says how big it is, and prints the command that loads it with the debug probe on the Touch
+Bar board. That is needed once: updates leave the film alone. There is room for 984 KB.
+
 ## The program
 
 When everything passes, load it:

@@ -10,6 +10,7 @@
 mod art;
 mod draw;
 mod motion;
+mod reel;
 pub mod screens;
 pub mod state;
 
@@ -19,11 +20,12 @@ use heapless::Deque;
 
 pub use art::Icon;
 pub use draw::{Colour, Column};
+pub use reel::Reel;
 
 pub use crate::touch::{Contact, Phase};
 
 use crate::{
-    keyboard::keymap::Command,
+    keyboard::keymap::{Command, Secret},
     link::{DeckState, Press},
     panel::Frame,
 };
@@ -37,6 +39,8 @@ pub const HEIGHT: u16 = 60;
 pub const DIM_AFTER_MS: u64 = 60_000;
 /// And after this long, it turns off.
 pub const OFF_AFTER_MS: u64 = 180_000;
+/// A secret screen keeps the bar on for this long after the last touch or key.
+pub const SECRET_ON_MS: u64 = 600_000;
 /// How long the bar tells that a charger was plugged in.
 pub const CHARGER_NOTE_MS: u64 = 4_000;
 /// At this charge and below, the bar asks for a charger.
@@ -173,9 +177,20 @@ impl Bar {
             || deck.layer != before.layer
             || deck.modifiers != before.modifiers
             || deck.pairing != before.pairing
+            || deck.secret != before.secret
         {
             self.used = now;
         }
+        if deck.secret != before.secret {
+            self.let_go();
+        }
+    }
+
+    /// The secret screen that has the whole bar now, unless there is something more important to show.
+    #[must_use]
+    pub fn secret(&self, now: u64) -> Option<Secret> {
+        let is_busy = self.state.updating.is_some() || self.state.deck.pairing.is_some();
+        self.state.deck.secret.filter(|_| !is_busy && matches!(self.note(now), None | Some(Note::NoFilm)))
     }
 
     /// Takes the brightness the user set, 0 to 255.
@@ -206,6 +221,7 @@ impl Bar {
         let busy = self.state.updating.is_some() || self.state.deck.pairing.is_some() || self.time_up;
         match now.saturating_sub(self.used) {
             _ if busy => Light::On(level),
+            0..SECRET_ON_MS if self.secret(now).is_some() => Light::On(level),
             0..DIM_AFTER_MS => Light::On(level),
             DIM_AFTER_MS..OFF_AFTER_MS => Light::On((level / 4).max(1)),
             // A running timer is there to be looked at.
@@ -263,6 +279,27 @@ impl Bar {
         Some(changed)
     }
 
+    /// The same as [`Bar::draw`], with a film for the secret screen.
+    pub fn draw_with(
+        &mut self,
+        reel: &mut Reel<'_>,
+        canvas: &mut impl Canvas,
+        now: u64,
+    ) -> Option<Range<u16>> {
+        self.tick(now);
+        match self.secret(now) {
+            Some(Secret::BadApple) if reel.has_film() => {
+                // The bar has to draw all of itself again after this.
+                self.drawn = None;
+                reel.draw(canvas, self.length, self.finger.map(|finger| finger.x), now)
+            }
+            _ => {
+                reel.stop();
+                self.draw(canvas, now)
+            }
+        }
+    }
+
     /// Draws everything with the next [`Bar::draw`]: the display lost its picture.
     pub fn redraw(&mut self) {
         self.drawn = None;
@@ -281,6 +318,8 @@ impl Bar {
             Some(Note::TimeUp)
         } else if state::is_low(self.state.deck.battery) && !self.low_dismissed {
             Some(Note::LowBattery)
+        } else if self.state.deck.secret.is_some() {
+            Some(Note::NoFilm)
         } else if now < self.charger_note_until && state::plugged_in(self.state.deck.battery) {
             Some(Note::PluggedIn)
         } else {
@@ -302,9 +341,13 @@ impl Bar {
 
     fn down(&mut self, contact: Contact, now: u64) {
         self.tick(now);
+        let (x, anchor) = (contact.x, contact.x);
+        if self.secret(now).is_some() {
+            self.finger = Some(Finger { id: contact.id, role: Role::Nothing, place: (0, 0), x, anchor });
+            return;
+        }
         let view = self.view(now);
         let Some(item) = nearest(&view, contact.x) else { return };
-        let (x, anchor) = (contact.x, contact.x);
         self.finger = Some(Finger { id: contact.id, role: item.role, place: item.place(), x, anchor });
         if let Role::Hold(press) = item.role {
             self.send(Action::Held(Some(press)));
