@@ -12,7 +12,7 @@ use super::{
     state::{self, State},
 };
 use crate::{
-    deck::{Battery, Charge, Host},
+    deck::{Battery, Charge, Host, PASSKEY_DIGITS, Pairing},
     keyboard::{Key, hid::MediaKey, keymap::Layer},
     link::Press,
     selftest::Model,
@@ -144,7 +144,6 @@ pub(super) enum Role {
     Once(Press),
     Go(Screen),
     Use(Host),
-    Pair(bool),
     Dismiss,
     TimerStartStop,
     TimerLonger,
@@ -448,13 +447,20 @@ fn battery_screen(row: &mut Row, battery: Option<Battery>) {
 
 /// Fills the middle with what the deck needs the user for, if there is anything.
 fn question(row: &mut Row, state: &State) -> bool {
-    if let Some(code) = state.pairing {
-        let (first, second) = (code / 1_000 % 1_000, code % 1_000);
-        let question = format_args!("Does the computer show {first:03} {second:03}?");
-        row.add(1_240, GAP, Item::note(Icon::Bluetooth, question));
-        row.add(200, GAP, Item::new(Role::Pair(true), None, "Yes, pair").on(BLUE));
-        row.add(200, GAP, Item::new(Role::Pair(false), None, "No"));
-        return true;
+    match state.deck.pairing {
+        Some(Pairing::Passkey { typed }) => {
+            passkey(row, typed);
+            return true;
+        }
+        Some(Pairing::Open(host)) => {
+            let text = match host {
+                Host::Dongle => "Waiting for a new dongle. Plug it into the computer",
+                Host::Usb | Host::Bluetooth => "Ready to pair. Add the deck in the computer's settings",
+            };
+            row.add(MIDDLE, GAP, Item::note(host_icon(host), format_args!("{text}")));
+            return true;
+        }
+        None => {}
     }
     if let Some(percent) = state.updating {
         let text = format_args!("Updating, {percent}%. Keep the deck switched on");
@@ -462,6 +468,23 @@ fn question(row: &mut Row, state: &State) -> bool {
         return true;
     }
     false
+}
+
+/// Asks for the number the computer shows. The digits themselves stay in the core: the bar only knows how many
+/// there are.
+fn passkey(row: &mut Row, typed: u8) {
+    let text = if typed < PASSKEY_DIGITS {
+        "Type the number the computer shows"
+    } else {
+        "Press Enter to pair, or delete to correct"
+    };
+    row.add(1_040, GAP, Item::note(Icon::Bluetooth, format_args!("{text}")));
+    for digit in 0..PASSKEY_DIGITS {
+        let item = Item::new(Role::Nothing, None, "");
+        let gap = if digit.saturating_add(1) == PASSKEY_DIGITS { GROUP_GAP } else { GAP };
+        row.add(56, gap, if digit < typed { item.on(CHOSEN) } else { item });
+    }
+    row.add(208, GAP, Item::new(Role::Hold(Press::Key(Key::ESCAPE)), None, "Cancel"));
 }
 
 /// Fills the middle with the bar's own note, if there is one.
