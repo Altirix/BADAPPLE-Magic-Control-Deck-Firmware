@@ -35,7 +35,7 @@ One image serves every build: it works out the model (A1990 or A2141) and the ba
 
 ## Setting up (Windows)
 
-[Install Rust](https://rustup.rs). The right version and targets install themselves on the first build. Bluetooth has
+[Install Rust](https://rustup.rs), and the Microsoft C++ build tools its installer asks for. The right version and targets install themselves on the first build. Bluetooth has
 parts in C, which need LLVM. The last command is for a debug probe:
 
 ```powershell
@@ -66,6 +66,14 @@ log appears in the same window.
 Every controller needs its bootloader, `boot-nrf` or `boot-rp`, once and before anything else. It prints nothing: stop it
 with Ctrl+C when it runs.
 
+Newer nRF52840s arrive with their debug port locked, and probe-rs then refuses to load anything. Erase a new chip first,
+which opens it until its next power cycle or pin reset. Keep the power on until the self-test has run: from then on it
+stays open. This wipes the whole chip, settings and pairings too, so it is for a new one only:
+
+```powershell
+probe-rs erase --chip nRF52840_xxAA --allow-erase-all
+```
+
 ```powershell
 # Core board
 cargo boot-nrf
@@ -83,7 +91,8 @@ cargo dongle-selftest
 - The Touch Bar board's SWD is at 1.8 V: the probe must follow the target's voltage. It gets its supply from the core
   board, which `deck-selftest` switches on, so the core is loaded first, and
   once more at the end to collect the Touch Bar's results.
-- Never power the dongle from the probe. It runs from its USB port.
+- Never power the dongle from the probe. It runs from its USB port. A new one is at 1.8 V until its first program has
+  run, so there too the probe must follow the target's voltage.
 - `deck-selftest` never charges, never turns on the haptic boost and never asks a port for another voltage. If the
   battery and the cell-count resistor don't fit, it leaves the rails off.
 - `ABSENT` means nothing answered: right for a part that is not plugged in.
