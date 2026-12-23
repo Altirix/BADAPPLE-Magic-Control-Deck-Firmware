@@ -3,7 +3,8 @@
 use embedded_hal_async::{delay::DelayNs, i2c::I2c};
 
 use crate::{
-    bq25792::{Bq25792, Cells, ChargeState, Error, Measurements, Status, Watchdog},
+    battery::Hold,
+    bq25792::{Bq25792, Cells, ChargeState, ChargeTimer, Error, Measurements, Status, Watchdog},
     ch224q::Source,
     deck::{Battery, Charge},
     gauge::Readings,
@@ -63,6 +64,24 @@ impl Pack {
             }),
             (Cells::Four, _) | (_, Some(_)) => Err(PackFault::WrongProgResistor),
             (cells, None) => Ok(Self::Own(cells)),
+        }
+    }
+
+    /// Works out the pack again, knowing what it was the last time.
+    ///
+    /// An Apple pack stays one when its gauge stops answering: taken for an own pack, it would be charged without
+    /// its temperature. [`crate::battery::ChargeGuard`] stops the charging meanwhile.
+    ///
+    /// # Errors
+    /// As for [`Pack::identify`].
+    pub fn identify_again(
+        before: Option<Self>,
+        cells: Cells,
+        gauge: Option<&Readings>,
+    ) -> Result<Self, PackFault> {
+        match (before, gauge) {
+            (Some(apple @ Self::Apple { .. }), None) if cells == Cells::Three => Ok(apple),
+            _ => Self::identify(cells, gauge),
         }
     }
 
@@ -139,12 +158,22 @@ pub fn input_voltage_limit(vbus_mv: u16, sources: usize) -> u16 {
 pub async fn configure_charger<I: I2c>(
     charger: &mut Bq25792<I>,
     pack: Pack,
+    charge_ma: u16,
     watchdog: Watchdog,
 ) -> Result<(), Error<I::Error>> {
     if let Pack::Apple { charge_mv } = pack {
         charger.set_charge_voltage(Cells::Three, charge_mv).await?;
     }
     charger.set_charging(false).await?;
+    // The charger's own default is 2 A for one and two cells, too much for a small pack.
+    charger.set_charge_current(charge_ma).await?;
+    charger
+        .set_charge_timer(match pack {
+            // A big pack on a weak source takes a day, and its gauge watches over it.
+            Pack::Apple { .. } => ChargeTimer::Hours24,
+            Pack::Own(_) => ChargeTimer::Hours12,
+        })
+        .await?;
     charger.set_watchdog(watchdog).await?;
     charger.disable_auto_detection().await?;
     charger.set_input_voltage_limit(FIVE_VOLT_LIMIT_MV).await?;
@@ -250,10 +279,21 @@ impl Cutoff {
 }
 
 /// Puts one round of readings into what the deck shows. An Apple pack's `gauge` knows its charge best.
+///
+/// `hold` is why charging was stopped, if it was: the charger only knows that it is off.
 #[must_use]
-pub fn battery(cells: Cells, now: Measurements, status: Status, gauge: Option<&Readings>) -> Battery {
+pub fn battery(
+    cells: Cells,
+    now: Measurements,
+    status: Status,
+    gauge: Option<&Readings>,
+    hold: Option<Hold>,
+) -> Battery {
+    let percent = gauge.map_or_else(|| estimate_percent(cells, now.vbat_mv), |gauge| gauge.percent);
     let charge = match (status.vbus_present, status.charge) {
         (false, _) => Charge::Discharging,
+        (true, _) if hold.is_some_and(Hold::is_trouble) => Charge::Fault,
+        (true, _) if hold == Some(Hold::PackAsks) && percent >= FULL_PERCENT => Charge::Full,
         (true, ChargeState::Charging) => Charge::Charging,
         (true, ChargeState::Finishing) => Charge::NearlyFull,
         (true, ChargeState::Done) => Charge::Full,
@@ -261,14 +301,21 @@ pub fn battery(cells: Cells, now: Measurements, status: Status, gauge: Option<&R
     };
     let round_mv = |mv: u16| (mv.saturating_add(50) / 100).saturating_mul(100);
     Battery {
-        percent: Some(gauge.map_or_else(|| estimate_percent(cells, now.vbat_mv), |gauge| gauge.percent)),
+        percent: Some(percent),
         charge,
         voltage_mv: round_mv(now.vbat_mv),
         current_ma: (now.ibat_ma / 50).saturating_mul(50),
         input_mv: if status.vbus_present { round_mv(now.vbus_mv) } else { 0 },
-        minutes: None,
+        minutes: gauge.and_then(|gauge| match charge {
+            Charge::Discharging => gauge.minutes_to_empty,
+            Charge::Charging | Charge::NearlyFull => gauge.minutes_to_full,
+            Charge::Full | Charge::Paused | Charge::Fault => None,
+        }),
     }
 }
+
+/// From here on, a pack that asks for no more charge is full.
+const FULL_PERCENT: u8 = 95;
 
 /// Cell voltage and charge left, at a light load: generic lithium-polymer figures, empty at the cut-off.
 const CHARGE: [(u16, u16); 9] = [

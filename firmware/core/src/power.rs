@@ -1,6 +1,7 @@
 //! The battery, the charger, the ports and the rails.
 
 use deck_core::{
+    battery::{ChargeGuard, Hold, Limits, Load, LoadGuard},
     bq25792::{Bq25792, Error, Measurements, Watchdog},
     ch224q::{Ch224q, Source},
     deck,
@@ -58,7 +59,14 @@ pub struct Power {
 /// What the task remembers from one round to the next.
 #[derive(Default)]
 struct Memory {
-    charging: bool,
+    /// The pack, once it is known: an Apple pack whose gauge falls silent stays one.
+    pack: Option<Pack>,
+    /// What the charger was last set to, while it charges.
+    charging: Option<(Pack, u16)>,
+    /// Why it doesn't, for the log.
+    hold: Option<Hold>,
+    charge: ChargeGuard,
+    load: LoadGuard,
     running: bool,
     reversed: bool,
     cutoff: Cutoff,
@@ -72,6 +80,9 @@ pub async fn run(mut power: Power) -> ! {
         power.pet();
         if let Err(error) = power.round(&mut memory).await {
             defmt::error!("charger: {}", error);
+            // It may go on alone with its own defaults, which are too much for a small pack.
+            power.rails.allow_charging(false);
+            memory.charging = None;
             led::show(Light::Trouble(Trouble::Charger));
         }
         power.pet();
@@ -108,22 +119,27 @@ impl Power {
         // After the measurement: a source just plugged in takes the charger a moment to accept.
         let status = charger.status().await?;
 
-        if memory.cutoff.sample(cells, now.vbat_mv, status.vbus_present) {
+        let gauge = Gauge::new(Device::new(self.bus)).read().await.ok();
+        // The pack's own alarm counts like a voltage under the limit.
+        let empty = gauge.is_some_and(|gauge| gauge.alarms.stop_discharging());
+        if memory.cutoff.sample(cells, if empty { 0 } else { now.vbat_mv }, status.vbus_present) {
             defmt::warn!("the battery is empty: {} mV", now.vbat_mv);
             self.switch_off(WakeOn::Charger).await;
         }
 
-        let gauge = Gauge::new(Device::new(self.bus)).read().await.ok();
-        let found = StartUp::decide(Pack::identify(cells, gauge.as_ref()), now.vbat_mv);
+        let pack = Pack::identify_again(memory.pack, cells, gauge.as_ref());
+        memory.pack = pack.ok().or(memory.pack);
+        let found = StartUp::decide(pack, now.vbat_mv);
         defmt::debug!("{}, {}, {}", found, now, status);
 
-        let battery = found.pack().map(|_| power::battery(cells, now, status, gauge.as_ref()));
+        let battery = found.pack().map(|_| power::battery(cells, now, status, gauge.as_ref(), memory.hold));
         app::handle(deck::Input::Battery(battery));
 
         if memory.reversed {
             led::show(Light::Trouble(Trouble::ReversedBattery));
         } else if let Some(pack) = found.pack() {
-            led::show(Light::Running);
+            let trouble = memory.hold.is_some_and(Hold::is_trouble);
+            led::show(if trouble { Light::Trouble(Trouble::Charging) } else { Light::Running });
             self.start_rails(memory, pack).await;
         } else {
             led::show(Light::Trouble(Trouble::Battery));
@@ -131,18 +147,29 @@ impl Power {
 
         // The charger forgets everything when its own watchdog runs out.
         if status.watchdog_expired {
-            memory.charging = false;
+            memory.charging = None;
         }
         match found {
             StartUp::Battery(pack) if !memory.reversed => {
-                if !memory.charging {
-                    self.start_charging(memory, pack).await?;
+                let limits = Limits::new(pack, gauge.as_ref(), &settings::OWN_PACK);
+                let load = memory.load.update(cells, limits, now, gauge.as_ref(), status.vbus_present);
+                self.apply_load(load).await;
+                match memory.charge.update(pack, limits, gauge.as_ref(), status) {
+                    Ok(ma) => {
+                        memory.hold = None;
+                        self.charge(memory, pack, ma).await?;
+                    }
+                    Err(hold) => {
+                        if memory.hold.replace(hold) != Some(hold) {
+                            defmt::warn!("not charging: {}", hold);
+                        }
+                        self.stop_charging(memory).await?;
+                    }
                 }
             }
             StartUp::Battery(_) | StartUp::NoBattery(_) | StartUp::Halt(_) => {
-                self.rails.allow_charging(false);
-                memory.charging = false;
-                charger.set_charging(false).await?;
+                memory.hold = None;
+                self.stop_charging(memory).await?;
             }
         }
         if status.vbus_present {
@@ -183,9 +210,35 @@ impl Power {
         }
     }
 
-    async fn start_charging(&mut self, memory: &mut Memory, pack: Pack) -> Result<(), Error<BusError>> {
+    /// Passes a change of load on, or switches off when cutting the load was not enough.
+    async fn apply_load(&mut self, load: Load) {
+        if load == Load::Off {
+            defmt::error!("the battery is too hot, or gives too much current");
+            self.switch_off(WakeOn::ChargerOrButton).await;
+        }
+        app::handle(deck::Input::Load(load));
+    }
+
+    async fn stop_charging(&mut self, memory: &mut Memory) -> Result<(), Error<BusError>> {
+        self.rails.allow_charging(false);
+        memory.charging = None;
+        Bq25792::new(Device::new(self.bus)).set_charging(false).await
+    }
+
+    /// Charges with this current, from the start or by changing it.
+    async fn charge(&mut self, memory: &mut Memory, pack: Pack, ma: u16) -> Result<(), Error<BusError>> {
         let mut charger = Bq25792::new(Device::new(self.bus));
-        power::configure_charger(&mut charger, pack, Watchdog::Seconds40).await?;
+        match memory.charging {
+            Some(before) if before == (pack, ma) => return Ok(()),
+            Some((before, _)) if before == pack => {
+                charger.set_charge_current(ma).await?;
+                memory.charging = Some((pack, ma));
+                return Ok(());
+            }
+            Some(_) | None => {}
+        }
+        self.stop_charging(memory).await?;
+        power::configure_charger(&mut charger, pack, ma, Watchdog::Seconds40).await?;
         if let Err(fault) = power::check_pack(&mut charger, &mut Delay, pack).await? {
             defmt::warn!("not charging: {}", fault);
             return Ok(());
@@ -200,7 +253,8 @@ impl Power {
             defmt::error!("battery backwards, or gone: not charging");
             return Ok(());
         }
-        memory.charging = true;
+        defmt::info!("charging with up to {} mA", ma);
+        memory.charging = Some((pack, ma));
         Ok(())
     }
 

@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use deck_core::{bq25792::Bq25792, ch224q::Ch224q, gauge::Gauge};
+use deck_core::{battery::Limits, bq25792::Bq25792, ch224q::Ch224q, gauge::Gauge, power::Pack};
 use defmt::{error, info};
 use defmt_rtt as _;
 use embassy_executor::Spawner;
@@ -12,6 +12,7 @@ use fw_core::{
     bench,
     board::Board,
     i2c::{Device, Port},
+    settings,
 };
 use fw_nrf::Supply;
 use panic_probe as _;
@@ -41,7 +42,14 @@ async fn main(spawner: Spawner) {
             }
             Err(problem) => error!("status: {}", problem),
         }
-        info!("Apple pack: {}", gauge.read().await.ok());
+        let readings = gauge.read().await.ok();
+        info!("Apple pack: {}", readings);
+        if let Ok(pack) = charger.cells().await.map(|cells| Pack::identify(cells, readings.as_ref())) {
+            match pack {
+                Ok(pack) => info!("{}: {}", pack, Limits::new(pack, readings.as_ref(), &settings::OWN_PACK)),
+                Err(problem) => error!("battery: {}", problem),
+            }
+        }
         // The ports' controllers are off without power on the input, and must not be fed through their pins.
         if input {
             for port in Port::ALL {
