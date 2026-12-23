@@ -228,9 +228,10 @@ const fn gauge_wanting(wanted_voltage_mv: u16) -> gauge::Readings {
 fn identifies_the_pack() {
     let apple = |charge_mv| Ok(Pack::Apple { charge_mv });
     assert_eq!(Pack::identify(Cells::Three, Some(&gauge_wanting(13_050))), apple(13_050));
-    // Whatever the gauge says, never above 13.05 V nor below the charger's default.
+    // Less is up to the pack: old or hot, it asks for less. More than 13.05 V never.
+    assert_eq!(Pack::identify(Cells::Three, Some(&gauge_wanting(12_300))), apple(12_300));
     assert_eq!(Pack::identify(Cells::Three, Some(&gauge_wanting(u16::MAX))), apple(13_050));
-    assert_eq!(Pack::identify(Cells::Three, Some(&gauge_wanting(0))), apple(12_600));
+    assert_eq!(Pack::identify(Cells::Three, Some(&gauge_wanting(0))), apple(10_800));
     for cells in [Cells::One, Cells::Two, Cells::Three] {
         assert_eq!(Pack::identify(cells, None), Ok(Pack::Own(cells)));
     }
@@ -245,8 +246,12 @@ fn knows_what_each_pack_needs() {
     assert_eq!(apple.cells(), Cells::Three);
     assert!(!apple.needs_haptic_boost() && !Pack::Own(Cells::Three).needs_haptic_boost());
     assert!(Pack::Own(Cells::One).needs_haptic_boost() && Pack::Own(Cells::Two).needs_haptic_boost());
-    for (mv, good) in [(7_499, false), (7_500, true), (13_050, true), (13_051, false)] {
+    // A full one is at 13,050 mV, give or take what the charger is off by.
+    for (mv, good) in [(7_499, false), (7_500, true), (13_051, true), (13_350, true), (13_351, false)] {
         assert_eq!(apple.check_voltage(mv).is_ok(), good, "{mv} mV");
+    }
+    for (mv, good) in [(2_499, false), (2_500, true), (4_350, true), (4_351, false)] {
+        assert_eq!(Pack::Own(Cells::One).check_voltage(mv).is_ok(), good, "{mv} mV");
     }
 }
 
@@ -305,6 +310,22 @@ fn a_bus_failure_at_any_point_never_leaves_charging_on() {
         bus.repair();
         block_on(power::configure_charger(&mut charger, pack, 500, Watchdog::Seconds40)).unwrap();
     }
+}
+
+#[test]
+fn the_charger_stays_quiet_while_the_deck_is_off() {
+    let (bus, chip) = board(3, 12_000, 12_200, 20_000);
+    let mut charger = Bq25792::new(bus.clone());
+    let pack = Pack::Own(Cells::Three);
+    block_on(power::configure_charger(&mut charger, pack, 500, Watchdog::Seconds40)).unwrap();
+    block_on(power::check_pack(&mut charger, &mut Clock::default(), pack)).unwrap().unwrap();
+    block_on(charger.set_input_current_limit(2_360)).unwrap();
+    block_on(power::park_charger(&mut charger)).unwrap();
+    assert!(!chip.borrow().charging_enabled());
+    assert_eq!(chip.borrow().get(0x10) & 0x07, 0, "its watchdog would start the deck again");
+    assert_eq!((chip.borrow().get(0x05), chip.borrow().get_word(0x06)), (48, 50));
+    bus.fail_after(0);
+    assert_eq!(block_on(power::park_charger(&mut charger)), Err(Error::Bus(BusError::Injected)));
 }
 
 #[test]

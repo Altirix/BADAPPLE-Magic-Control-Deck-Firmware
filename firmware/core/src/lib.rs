@@ -5,6 +5,8 @@
 //! `src/bin/try-*.rs` try one part each by hand.
 #![no_std]
 
+use core::panic::PanicInfo;
+
 pub mod app;
 pub mod bench;
 pub mod bluetooth;
@@ -20,3 +22,14 @@ pub mod start;
 pub mod storage;
 pub mod trackpad;
 pub mod update;
+
+/// Prints the reason, and ends in a fault that `probe-rs` shows the calls for.
+///
+/// `panic-probe` does the same, but would leave the charger on while a debugger holds the chip.
+#[panic_handler]
+fn panic(info: &PanicInfo<'_>) -> ! {
+    cortex_m::interrupt::disable();
+    board::make_safe();
+    defmt::error!("{}", defmt::Display2Format(info));
+    cortex_m::asm::udf()
+}

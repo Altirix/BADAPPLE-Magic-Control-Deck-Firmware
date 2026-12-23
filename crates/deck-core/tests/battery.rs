@@ -1,11 +1,11 @@
 //! The battery's limits: how fast it is charged, how hard it is worked, and what stops either.
 
 use deck_core::{
-    battery::{ChargeGuard, Hold, Limits, Load, LoadGuard, OwnPack, discharge_ma},
+    battery::{ChargeGuard, Hold, Limits, Load, LoadGuard, OwnPack, discharge_ma, runs_from_input},
     bq25792::{Bq25792, Cells, ChargeState, Measurements, Status},
     deck::Charge,
     gauge::{self, Alarms, Gauge, Readings},
-    power::{self, Pack, PackFault},
+    power::{self, Cutoff, Pack, PackFault},
 };
 use deck_sim::{Bus, Charger, Memory};
 use embassy_futures::block_on;
@@ -142,6 +142,20 @@ fn an_apple_pack_has_the_last_word() {
 }
 
 #[test]
+fn an_apple_pack_is_not_charged_past_the_voltage_it_asks_for() {
+    let limits = Limits::new(APPLE, Some(&gauge()), &UNKNOWN);
+    let ask = |voltage_mv, wanted_voltage_mv| {
+        let readings = Readings { voltage_mv, wanted_voltage_mv, ..gauge() };
+        ChargeGuard::default().update(APPLE, limits, Some(&readings), PLUGGED_IN)
+    };
+    assert_eq!(ask(11_400, 0), Err(Hold::PackAsks), "it wants no charge at all");
+    assert_eq!(ask(10_000, 10_799), Err(Hold::PackAsks));
+    assert_eq!(ask(12_400, 12_300), Ok(2_500));
+    assert_eq!(ask(12_401, 12_300), Err(Hold::PackAsks));
+    assert_eq!(ask(13_100, u16::MAX), Ok(2_500));
+}
+
+#[test]
 fn an_own_pack_is_charged_without_a_gauge() {
     let limits = Limits::new(ONE, None, &UNKNOWN);
     assert_eq!(ChargeGuard::default().update(ONE, limits, None, PLUGGED_IN), Ok(500));
@@ -246,6 +260,23 @@ fn a_low_battery_cuts_the_load_unless_plugged_in() {
     assert_eq!(level(Cells::One, 3_549, true), Load::Normal);
     assert_eq!(level(Cells::Three, 10_650, false), Load::Normal);
     assert_eq!(level(Cells::Three, 10_649, false), Load::Minimal);
+}
+
+#[test]
+fn a_source_too_weak_for_the_deck_does_not_hide_a_low_battery() {
+    let limits = Limits::new(ONE, None, &UNKNOWN);
+    let low = |ma| drawing(ma, 3_400);
+    assert!(runs_from_input(true, low(99), None) && !runs_from_input(true, low(100), None));
+    assert!(!runs_from_input(false, low(0), None));
+    let draining = Readings { current_ma: -300, ..gauge() };
+    assert!(!runs_from_input(true, low(0), Some(&draining)));
+
+    assert_eq!(LoadGuard::default().update(Cells::One, limits, low(300), None, true), Load::Minimal);
+    let run = |ma| {
+        let mut cutoff = Cutoff::default();
+        (0..4).any(|_| cutoff.sample(Cells::One, 3_400, runs_from_input(true, low(ma), None)))
+    };
+    assert!(run(300) && !run(0) && !run(-500));
 }
 
 #[test]

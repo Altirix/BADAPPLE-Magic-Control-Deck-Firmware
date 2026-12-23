@@ -28,7 +28,6 @@ use fw_core::{
     trackpad::Trackpad,
 };
 use fw_nrf::{Supply, checks, radio};
-use panic_probe as _;
 
 bind_interrupts!(
     struct RadioIrqs {

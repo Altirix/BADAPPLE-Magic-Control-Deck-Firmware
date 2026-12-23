@@ -6,6 +6,8 @@ use embassy_nrf::{
 };
 use embassy_time::Timer;
 
+use crate::board::Resting;
+
 /// The supplies, the Touch Bar controller's reset and the charger's enable.
 #[expect(missing_debug_implementations, reason = "holds pins, which have no state to print")]
 pub struct Rails {
@@ -17,6 +19,7 @@ pub struct Rails {
     /// Open drain, and never driven high: it leads to a pin that must not see a voltage while the chip is off.
     _touch_bar_bootsel_l: Output<'static>,
     charge_l: Output<'static>,
+    resting: Resting,
 }
 
 impl Rails {
@@ -27,6 +30,7 @@ impl Rails {
         touch_bar_run: Peri<'static, AnyPin>,
         touch_bar_bootsel_l: Peri<'static, AnyPin>,
         charge_enable_l: Peri<'static, AnyPin>,
+        resting: Resting,
     ) -> Self {
         let off = |pin| Output::new(pin, Level::Low, OutputDrive::Standard);
         let open_drain = |pin, level| Output::new(pin, level, OutputDrive::Standard0Disconnect1);
@@ -37,6 +41,7 @@ impl Rails {
             touch_bar_run: open_drain(touch_bar_run, Level::Low),
             _touch_bar_bootsel_l: open_drain(touch_bar_bootsel_l, Level::High),
             charge_l: Output::new(charge_enable_l, Level::High, OutputDrive::Standard),
+            resting,
         }
     }
 
@@ -68,12 +73,15 @@ impl Rails {
         self.charge_l.set_level(if allowed { Level::Low } else { Level::High });
     }
 
-    /// Switches everything off, in the order the hardware notes give.
+    /// Switches everything off, in the order the hardware notes give. The trackpad, the link and the keyboard light
+    /// can't be used after this.
     pub fn all_off(&mut self) {
+        self.charge_l.set_high();
         self.touch_bar_run.set_low();
         self.haptic.set_low();
+        // Before the supplies: a pin still high would feed the chips behind it.
+        self.resting.apply();
         self.touch_bar.set_low();
         self.peripherals.set_low();
-        self.charge_l.set_high();
     }
 }

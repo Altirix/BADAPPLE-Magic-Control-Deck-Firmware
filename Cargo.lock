@@ -1312,7 +1312,6 @@ dependencies = [
  "heapless",
  "nrf-mpsl",
  "nrf-sdc",
- "panic-probe",
  "serde",
  "static_cell",
  "trouble-host",

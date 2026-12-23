@@ -12,8 +12,12 @@ use crate::{
 
 /// The most the Apple pack may be charged to, whatever its gauge asks for.
 pub const APPLE_PACK_MAX_MV: u16 = 13_050;
-/// The charger's own default for three cells.
-const THREE_CELL_DEFAULT_MV: u16 = 12_600;
+/// The least the charger can be set to for three cells. A gauge that asks for less wants no charge.
+pub const APPLE_PACK_MIN_MV: u16 = 10_800;
+/// Where an Apple pack, and any other, is over-charged, for each cell. A full Apple pack sits at 4.35 V, and neither
+/// the charger nor its converter is exact.
+const APPLE_CELL_LIMIT_MV: u16 = 4_450;
+const OWN_CELL_LIMIT_MV: u16 = 4_350;
 /// The board's clamp on the input current (`ILIM_HIZ`).
 const INPUT_CLAMP_MA: u16 = 2_360;
 /// What an unknown source is asked for: a plain USB port.
@@ -33,7 +37,7 @@ const CUTOFF_SAMPLES: u8 = 4;
 pub enum Pack {
     /// Apple's three-cell pack, with the charge voltage its gauge asks for.
     Apple {
-        /// Charge voltage, held between the three-cell default and [`APPLE_PACK_MAX_MV`].
+        /// Charge voltage, held between [`APPLE_PACK_MIN_MV`] and [`APPLE_PACK_MAX_MV`].
         charge_mv: u16,
     },
     /// An own pack of one to three cells.
@@ -46,7 +50,8 @@ pub enum Pack {
 pub enum PackFault {
     /// The PROG resistor says four cells, or an Apple gauge answers on a board not set for three.
     WrongProgResistor,
-    /// The battery's voltage is outside 2.5 to 4.35 V a cell: a flat, missing or different pack.
+    /// The battery's voltage is under 2.5 V a cell, or over 4.35 V, 4.45 V for Apple's: a flat, missing or
+    /// different pack.
     VoltageOutOfRange,
 }
 
@@ -58,7 +63,7 @@ impl Pack {
     pub fn identify(cells: Cells, gauge: Option<&Readings>) -> Result<Self, PackFault> {
         match (cells, gauge) {
             (Cells::Three, Some(readings)) => Ok(Self::Apple {
-                charge_mv: readings.wanted_voltage_mv.clamp(THREE_CELL_DEFAULT_MV, APPLE_PACK_MAX_MV),
+                charge_mv: readings.wanted_voltage_mv.clamp(APPLE_PACK_MIN_MV, APPLE_PACK_MAX_MV),
             }),
             (Cells::Four, _) | (_, Some(_)) => Err(PackFault::WrongProgResistor),
             (cells, None) => Ok(Self::Own(cells)),
@@ -104,7 +109,11 @@ impl Pack {
     /// [`PackFault::VoltageOutOfRange`].
     pub fn check_voltage(self, vbat_mv: u16) -> Result<(), PackFault> {
         let count = self.cells().count();
-        let range = count.saturating_mul(2_500)..=count.saturating_mul(4_350);
+        let limit = match self {
+            Self::Apple { .. } => APPLE_CELL_LIMIT_MV,
+            Self::Own(_) => OWN_CELL_LIMIT_MV,
+        };
+        let range = count.saturating_mul(2_500)..=count.saturating_mul(limit);
         if range.contains(&vbat_mv) { Ok(()) } else { Err(PackFault::VoltageOutOfRange) }
     }
 }
@@ -187,6 +196,22 @@ pub async fn check_pack<I: I2c>(
     Ok(verdict.map(|()| measurements))
 }
 
+/// Leaves the charger alone for as long as the deck is off, with charging off.
+///
+/// Its watchdog must not run: when it expires the charger pulls its interrupt low, and that starts the deck. The next
+/// source may be a weaker one, so the input limits go back to the least. Goes on after an error, to get as much done
+/// as it can.
+///
+/// # Errors
+/// The first thing the charger did not take.
+pub async fn park_charger<I: I2c>(charger: &mut Bq25792<I>) -> Result<(), Error<I::Error>> {
+    let charging = charger.set_charging(false).await;
+    let voltage = charger.set_input_voltage_limit(FIVE_VOLT_LIMIT_MV).await;
+    let current = charger.set_input_current_limit(UNKNOWN_SOURCE_MA).await;
+    let watchdog = charger.set_watchdog(Watchdog::Disabled).await;
+    charging.and(voltage).and(current).and(watchdog)
+}
+
 /// Below this there is no battery, only what leaks onto the pin.
 const NO_BATTERY_MV: u16 = 1_000;
 /// Half a second after charging starts, a pack still below this is plugged in backwards.
@@ -253,10 +278,12 @@ impl Cutoff {
 
     /// Takes one battery reading. Don't take one during a haptic click.
     ///
-    /// Returns true once the deck must shut down. It stays true until there is power on the input: an unloaded
+    /// `powered` is [`crate::battery::runs_from_input`]: a source too weak for the deck doesn't count.
+    ///
+    /// Returns true once the deck must shut down. It stays true until the deck runs from the input: an unloaded
     /// cell recovers, and must not start the deck again.
-    pub fn sample(&mut self, cells: Cells, vbat_mv: u16, input_present: bool) -> bool {
-        if input_present {
+    pub fn sample(&mut self, cells: Cells, vbat_mv: u16, powered: bool) -> bool {
+        if powered {
             *self = Self::default();
             return false;
         }

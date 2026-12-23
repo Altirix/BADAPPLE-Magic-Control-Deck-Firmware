@@ -8,6 +8,8 @@ use embassy_nrf::{
     pac::{
         self,
         gpio::vals::{Dir, Input as InputBuffer, Pull as PullDown, Sense},
+        spim::vals::Enable as SpimEnable,
+        uarte::vals::Enable as UarteEnable,
     },
     peripherals, saadc, spim, twim,
 };
@@ -143,23 +145,24 @@ impl Board {
     #[must_use]
     pub fn new(p: Peripherals) -> Self {
         let pins = take_pins!(p);
-        // The chips behind these are off. A high level would feed them through their inputs, and an open input
-        // here would float.
-        for pin in [
-            &pins.trackpad_clock,
-            &pins.trackpad_mosi,
-            &pins.trackpad_select_l,
-            &pins.trackpad_enable,
-            &pins.link_tx,
-            &pins.key_light,
-        ] {
-            rest_low(pin);
-        }
-        for pin in
-            [&pins.trackpad_miso, &pins.trackpad_int_l, &pins.trackpad_wake_l, &pins.link_rx, &pins.link_irq]
-        {
-            rest_pulled_down(pin);
-        }
+        let resting = Resting {
+            low: [
+                number(&pins.trackpad_clock),
+                number(&pins.trackpad_mosi),
+                number(&pins.trackpad_select_l),
+                number(&pins.trackpad_enable),
+                number(&pins.link_tx),
+                number(&pins.key_light),
+            ],
+            pulled_down: [
+                number(&pins.trackpad_miso),
+                number(&pins.trackpad_int_l),
+                number(&pins.trackpad_wake_l),
+                number(&pins.link_rx),
+                number(&pins.link_irq),
+            ],
+        };
+        resting.apply();
         Self {
             rails: Rails::new(
                 pins.peripherals_enable,
@@ -168,6 +171,7 @@ impl Board {
                 pins.touch_bar_run,
                 pins.touch_bar_bootsel_l,
                 pins.charge_enable_l,
+                resting,
             ),
             power_bus: Bus::power(p.TWISPI0, pins.power_sda, pins.power_scl),
             pd: PdBuses::new(
@@ -216,23 +220,52 @@ pub(crate) fn wake_on(charger_int: Sense, button: Sense) {
     pac::P0.pin_cnf(26).modify(|pin| pin.set_sense(button));
 }
 
-/// Drives a pin low until a driver takes it over.
-fn rest_low(pin: &Peri<'static, AnyPin>) {
-    port(pin).outclr().write(|out| out.set_pin(usize::from(pin.pin()), true));
-    port(pin).pin_cnf(usize::from(pin.pin())).write(|config| config.set_dir(Dir::Output));
+/// Stops charging and the haptic boost at once, when nothing else may work any more.
+///
+/// Without a debugger the watchdog soon resets the chip, which does the same. With one it stands still, and the charger
+/// would go on with its own defaults.
+pub(crate) fn make_safe() {
+    // CHG_CE_L and HAPTIC_EN.
+    pac::P1.outset().write(|out| out.set_pin(5, true));
+    pac::P1.outclr().write(|out| out.set_pin(2, true));
 }
 
-/// Makes a pin an input that reads low until a driver takes it over.
-fn rest_pulled_down(pin: &Peri<'static, AnyPin>) {
-    port(pin).pin_cnf(usize::from(pin.pin())).write(|config| {
-        config.set_input(InputBuffer::Connect);
-        config.set_pull(PullDown::Pulldown);
-    });
+/// The pins to chips whose supplies are switched, by number: port 1 starts at 32.
+///
+/// While those are off, a high level would feed them through their inputs, and an open input here would float.
+pub(crate) struct Resting {
+    low: [u8; 6],
+    pulled_down: [u8; 5],
 }
 
-fn port(pin: &Peri<'static, AnyPin>) -> pac::gpio::Gpio {
-    match pin.port() {
-        Port::Port0 => pac::P0,
-        Port::Port1 => pac::P1,
+impl Resting {
+    /// Takes the pins from their drivers, if they have them, and puts them at rest.
+    pub(crate) fn apply(&self) {
+        pac::SPIM2.enable().write(|spi| spi.set_enable(SpimEnable::Disabled));
+        pac::UARTE0.enable().write(|uart| uart.set_enable(UarteEnable::Disabled));
+        pac::PWM0.enable().write(|pwm| pwm.set_enable(false));
+        for pin in self.low {
+            let (port, pin) = register(pin);
+            port.outclr().write(|out| out.set_pin(pin, true));
+            port.pin_cnf(pin).write(|config| config.set_dir(Dir::Output));
+        }
+        for pin in self.pulled_down {
+            let (port, pin) = register(pin);
+            port.pin_cnf(pin).write(|config| {
+                config.set_input(InputBuffer::Connect);
+                config.set_pull(PullDown::Pulldown);
+            });
+        }
     }
+}
+
+fn number(pin: &Peri<'static, AnyPin>) -> u8 {
+    match pin.port() {
+        Port::Port0 => pin.pin(),
+        Port::Port1 => pin.pin().saturating_add(32),
+    }
+}
+
+fn register(pin: u8) -> (pac::gpio::Gpio, usize) {
+    if pin < 32 { (pac::P0, usize::from(pin)) } else { (pac::P1, usize::from(pin.saturating_sub(32))) }
 }

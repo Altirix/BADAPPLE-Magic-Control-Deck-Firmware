@@ -6,7 +6,6 @@ use defmt_rtt as _;
 use embassy_executor::Spawner;
 use fw_core::{board::Board, start::start};
 use fw_nrf::Supply;
-use panic_probe as _;
 
 fw_nrf::bind_radio_and_usb!(Irqs);
 
