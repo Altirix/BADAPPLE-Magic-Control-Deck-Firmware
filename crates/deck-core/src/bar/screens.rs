@@ -9,11 +9,11 @@ use heapless::{String, Vec};
 
 use super::{
     Colour, Icon,
-    state::{self, Layer, State},
+    state::{self, State},
 };
 use crate::{
     deck::{Battery, Charge, Host},
-    keyboard::{Key, hid::MediaKey},
+    keyboard::{Key, hid::MediaKey, keymap::Layer},
     link::Press,
     selftest::Model,
 };
@@ -303,8 +303,11 @@ pub(super) fn view(shown: &Shown<'_>) -> View {
     }
     let end = row.x.saturating_add(MIDDLE).saturating_add(GROUP_GAP);
 
-    if !note(&mut row, shown) {
-        match shown.screen {
+    // Fn brings up the function row from every screen, and the notes can wait until it is let go.
+    let with_fn = deck.layer == Layer::Fn;
+    let screen = if with_fn { Screen::Keys } else { shown.screen };
+    if !question(&mut row, shown.state) && (with_fn || !note(&mut row, shown)) {
+        match screen {
             Screen::Keys => function_row(&mut row, deck.media_row),
             Screen::Menu => {
                 for &(screen, name, icon) in MENU {
@@ -325,7 +328,7 @@ pub(super) fn view(shown: &Shown<'_>) -> View {
     }
 
     row.x = end;
-    let menu = if shown.screen == Screen::HOME {
+    let menu = if screen == Screen::HOME {
         Item::new(Role::Go(Screen::Menu), Some(Icon::Menu), "")
     } else {
         Item::new(Role::Go(Screen::HOME), None, "F-keys")
@@ -443,11 +446,9 @@ fn battery_screen(row: &mut Row, battery: Option<Battery>) {
     row.add(276, GAP, supply);
 }
 
-/// Fills the middle with a note, if there is something to say. The most important one wins.
-fn note(row: &mut Row, shown: &Shown<'_>) -> bool {
-    let battery = shown.state.deck.battery;
-    let percent = battery.and_then(|battery| battery.percent);
-    if let Some(code) = shown.state.pairing {
+/// Fills the middle with what the deck needs the user for, if there is anything.
+fn question(row: &mut Row, state: &State) -> bool {
+    if let Some(code) = state.pairing {
         let (first, second) = (code / 1_000 % 1_000, code % 1_000);
         let question = format_args!("Does the computer show {first:03} {second:03}?");
         row.add(1_240, GAP, Item::note(Icon::Bluetooth, question));
@@ -455,11 +456,18 @@ fn note(row: &mut Row, shown: &Shown<'_>) -> bool {
         row.add(200, GAP, Item::new(Role::Pair(false), None, "No"));
         return true;
     }
-    if let Some(percent) = shown.state.updating {
+    if let Some(percent) = state.updating {
         let text = format_args!("Updating, {percent}%. Keep the deck switched on");
         row.add(MIDDLE, GAP, Item::note(Icon::Download, text).left().filled(percent, BLUE));
         return true;
     }
+    false
+}
+
+/// Fills the middle with the bar's own note, if there is one.
+fn note(row: &mut Row, shown: &Shown<'_>) -> bool {
+    let battery = shown.state.deck.battery;
+    let percent = battery.and_then(|battery| battery.percent);
     let item = match (shown.note, battery) {
         (Some(Note::TimeUp), _) => {
             Item::new(Role::Dismiss, Some(Icon::Clock), "Time is up. Tap to close").on(BLUE)
@@ -498,11 +506,11 @@ fn status(state: &State) -> Item {
     let battery = state.deck.battery;
     let icon = if state::plugged_in(battery) { Some(Icon::Charging) } else { state.deck.host.map(host_icon) };
     let role = Role::Go(Screen::Battery);
-    let sign = match state.layer {
+    let sign = match state.deck.layer {
         Layer::Numbers => "NUM",
         Layer::Navigation => "NAV",
-        Layer::Base if state.deck.caps_lock => "CAPS",
-        Layer::Base => {
+        Layer::Base | Layer::Fn if state.deck.caps_lock => "CAPS",
+        Layer::Base | Layer::Fn => {
             let percent = battery.and_then(|battery| battery.percent);
             let text = written(format_args!("{}", Percent(percent)));
             let colour = battery.as_ref().map_or(LEVEL, battery_colour);

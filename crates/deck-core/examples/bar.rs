@@ -7,12 +7,9 @@
 use std::{fs, io, path::Path};
 
 use deck_core::{
-    bar::{
-        Bar, Canvas, Colour, HEIGHT,
-        screens::Screen,
-        state::{Layer, State},
-    },
+    bar::{Bar, Canvas, Colour, HEIGHT, screens::Screen, state::State},
     deck::{Battery, Charge, Host},
+    keyboard::keymap::Layer,
     link::DeckState,
     selftest::Model,
 };
@@ -59,8 +56,8 @@ fn main() -> io::Result<()> {
     };
     add(LENGTH, deck, |_| {});
     add(2_008, DeckState { model: Model::A2141, ..deck }, |_| {});
-    add(LENGTH, DeckState { media_row: true, ..deck }, |_| {});
-    add(LENGTH, deck, |bar| bar.layer(Layer::Numbers));
+    add(LENGTH, DeckState { layer: Layer::Fn, media_row: true, ..deck }, |_| {});
+    add(LENGTH, DeckState { layer: Layer::Numbers, ..deck }, |_| {});
     add(LENGTH, DeckState { caps_lock: true, ..on_charger }, |_| {});
     add(LENGTH, deck, |bar| bar.show(Screen::Menu));
     add(LENGTH, deck, |bar| bar.show(Screen::Media));

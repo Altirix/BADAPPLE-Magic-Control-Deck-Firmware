@@ -12,10 +12,14 @@ use deck_core::{
         Action, Bar, CHARGER_NOTE_MS, Canvas, Colour, Contact, DIM_AFTER_MS, HEIGHT, Light, OFF_AFTER_MS,
         Phase,
         screens::{self, Screen},
-        state::{Layer, State},
+        state::State,
     },
     deck::{Battery, Charge, Host},
-    keyboard::{Key, hid::MediaKey, keymap::Command},
+    keyboard::{
+        Key,
+        hid::MediaKey,
+        keymap::{Command, Layer},
+    },
     link::{DeckState, Press},
     selftest::Model,
 };
@@ -383,17 +387,31 @@ fn an_unused_bar_dims_and_turns_off_and_the_first_touch_only_wakes_it() {
 
 #[test]
 fn layers_and_caps_lock_show_at_the_right_end() {
+    let shown = |layer, caps_lock| {
+        let mut bar = bar();
+        bar.deck(DeckState { layer, caps_lock, ..on(Charge::Discharging, 64) }, 0);
+        picture(&bar, 0)
+    };
     let white = [244, 244, 245];
+    assert_ne!(shown(Layer::Base, false).at(2_100, 2), white);
+    let signs = [shown(Layer::Numbers, false), shown(Layer::Navigation, false), shown(Layer::Base, true)];
+    assert!(signs.iter().all(|sign| sign.at(2_100, 2) == white));
+    assert!(signs[0] != signs[1] && signs[1] != signs[2] && signs[0] != signs[2]);
+}
+
+#[test]
+fn fn_brings_up_the_function_row_from_everywhere_but_not_over_a_question() {
+    let deck = DeckState { layer: Layer::Fn, media_row: true, ..on(Charge::Discharging, 5) };
     let mut bar = bar();
-    assert_ne!(picture(&bar, 0).at(2_100, 2), white);
-    bar.layer(Layer::Numbers);
-    let numbers = picture(&bar, 0);
-    assert_eq!(numbers.at(2_100, 2), white);
-    bar.layer(Layer::Navigation);
-    assert!(picture(&bar, 0) != numbers);
-    bar.layer(Layer::Base);
-    bar.deck(DeckState { caps_lock: true, ..on(Charge::Discharging, 64) }, 0);
-    assert_eq!(picture(&bar, 0).at(2_100, 2), white);
+    bar.deck(deck, 0);
+    let row = picture(&bar, 0);
+    assert_eq!(row.at(220, 2), [44, 44, 48], "a key, and not the low battery");
+    for screen in SCREENS {
+        bar.show(screen);
+        assert!(picture(&bar, 0) == row, "{screen:?}");
+    }
+    bar.pairing(Some(1), 0);
+    assert!(picture(&bar, 0) != row);
 }
 
 #[test]
@@ -439,9 +457,10 @@ fn any_deck() -> impl Strategy<Value = DeckState> {
                 input_mv,
                 minutes,
             });
-    (any::<(bool, bool, bool, u8)>(), prop::option::of(battery), prop::option::of(0..Host::ALL.len()))
-        .prop_map(|((escape, media_row, caps_lock, key_light), battery, host)| DeckState {
+    (any::<(bool, bool, bool, bool, u8)>(), prop::option::of(battery), prop::option::of(0..Host::ALL.len()))
+        .prop_map(|((escape, with_fn, media_row, caps_lock, key_light), battery, host)| DeckState {
             model: if escape { Model::A1990 } else { Model::A2141 },
+            layer: if with_fn { Layer::Fn } else { Layer::Base },
             media_row,
             caps_lock,
             key_light,

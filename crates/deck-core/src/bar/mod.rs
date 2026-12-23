@@ -24,7 +24,7 @@ use crate::{
     link::{DeckState, Press},
 };
 use screens::{Item, Note, Role, Screen, View};
-use state::{Layer, State};
+use state::State;
 
 /// Pixels across the bar's short side.
 pub const HEIGHT: u16 = 60;
@@ -183,7 +183,7 @@ impl Bar {
         let low = state::is_low(deck.battery);
         self.low_dismissed &= low;
         if (low && !state::is_low(before.battery))
-            || deck.media_row != before.media_row
+            || deck.layer != before.layer
             || deck.modifiers != before.modifiers
         {
             self.used = now;
@@ -193,11 +193,6 @@ impl Bar {
     /// Takes the brightness the user set, 0 to 255.
     pub const fn brightness(&mut self, level: u8) {
         self.state.brightness = level;
-    }
-
-    /// Takes the keyboard layer in use.
-    pub const fn layer(&mut self, layer: Layer) {
-        self.state.layer = layer;
     }
 
     /// Asks whether a computer that wants to pair shows this six-digit code, or stops asking.

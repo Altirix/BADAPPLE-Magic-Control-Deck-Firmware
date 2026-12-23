@@ -2,6 +2,7 @@
 
 use crate::{
     deck::{Battery, Charge, Hosts},
+    keyboard::keymap::Layer,
     link::DeckState,
     selftest::Model,
 };
@@ -14,8 +15,6 @@ pub struct State {
     pub deck: DeckState,
     /// The bar's own brightness, 0 to 255.
     pub brightness: u8,
-    /// What the keyboard's keys do at the moment.
-    pub layer: Layer,
     /// A computer wants to pair, and shows this six-digit code.
     pub pairing: Option<u32>,
     /// New firmware is going in: how far it is, in percent.
@@ -27,6 +26,7 @@ impl State {
     pub const START: Self = Self {
         deck: DeckState {
             model: Model::A1990,
+            layer: Layer::Base,
             media_row: false,
             caps_lock: false,
             modifiers: 0,
@@ -36,23 +36,9 @@ impl State {
             connected: Hosts::NONE,
         },
         brightness: 160,
-        layer: Layer::Base,
         pairing: None,
         updating: None,
     };
-}
-
-/// The keyboard layers worth a sign on the bar.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum Layer {
-    /// The keys do what is printed on them.
-    #[default]
-    Base,
-    /// Arrows and their like, while a key is held.
-    Navigation,
-    /// The number pad, until it is switched off.
-    Numbers,
 }
 
 /// Whether a charger is plugged in.
