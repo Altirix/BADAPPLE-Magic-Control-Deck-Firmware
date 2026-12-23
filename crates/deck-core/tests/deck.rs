@@ -4,7 +4,7 @@ use deck_core::{
     applespi::{Finger, Touches},
     battery::Load,
     bq25792::{Cells, ChargeState, Measurements, Status},
-    deck::{Battery, Charge, Deck, Effect, Host, Input},
+    deck::{Battery, Charge, Deck, Effect, Host, Input, Pairing},
     keyboard::{
         Key, KeySet,
         hid::{KeyboardReport, MediaKey, PointerReport},
@@ -24,7 +24,12 @@ const NOTHING: Report = Report::Keyboard(KeyboardReport { modifiers: 0, keys: [0
 
 fn play(deck: &mut Deck, input: Input) -> Vec<Effect> {
     let mut effects = Vec::new();
-    deck.handle(0, input, &mut |effect| effects.push(effect));
+    deck.handle(0, input, &mut |effect| {
+        // It comes first with most stories, and has a test of its own.
+        if effect != Effect::TouchBar(ToTouchBar::InUse) {
+            effects.push(effect);
+        }
+    });
     effects
 }
 
@@ -195,7 +200,7 @@ fn a_held_light_key_repeats_until_it_is_let_go() {
     assert_eq!(at(&mut deck, 1_700, Input::Tick), Some(1_900));
     assert_eq!(at(&mut deck, 1_800, keys(&[])), None);
     at(&mut deck, 1_900, Input::Tick);
-    // Picking a computer does not repeat.
+    // Picking the cable does nothing more when held.
     assert_eq!(at(&mut deck, 2_000, with_fn(&[Key(0x1E)])), None);
     assert_eq!(lights, [(1_000, 144), (1_500, 200), (1_700, 255)]);
 }
@@ -244,11 +249,88 @@ fn the_touch_bar_sends_media_keys_shortcuts_and_commands() {
 }
 
 #[test]
+fn holding_the_key_that_picks_the_dongle_pairs_a_new_one() {
+    let mut deck = on(&[Host::Usb]);
+    let mut pairs = Vec::new();
+    let mut at = |deck: &mut Deck, now, input| {
+        deck.handle(now, input, &mut |effect| {
+            if let Effect::Pair(host) = effect {
+                pairs.push((now, host));
+            }
+        });
+        deck.next_tick()
+    };
+    assert_eq!(at(&mut deck, 0, with_fn(&[Key(0x1F)])), Some(3_000));
+    assert_eq!(at(&mut deck, 3_000, Input::Tick), None);
+    // Let go in time, nothing happens.
+    at(&mut deck, 4_000, keys(&[]));
+    at(&mut deck, 5_000, with_fn(&[Key(0x20)]));
+    at(&mut deck, 7_000, keys(&[]));
+    at(&mut deck, 8_000, Input::Tick);
+    assert_eq!(pairs, [(3_000, Host::Dongle)]);
+}
+
+#[test]
+fn a_passkey_is_typed_on_the_deck_and_not_on_the_computer_in_use() {
+    let press = |deck: &mut Deck, key| {
+        let mut effects = play(deck, keys(&[key]));
+        effects.extend(play(deck, keys(&[])));
+        assert_eq!(told(&effects), [], "{key:?}");
+        effects.retain(|effect| matches!(effect, Effect::Passkey(_)));
+        effects
+    };
+    let asked = Input::Pairing(Some(Pairing::Passkey { typed: 0 }));
+    let mut deck = on(&[Host::Usb]);
+    play(&mut deck, keys(&[A]));
+    // The A held when it starts is let go of.
+    assert_eq!(told(&play(&mut deck, asked.clone())), [(Host::Usb, NOTHING)]);
+    play(&mut deck, keys(&[]));
+    // 0 1 2 3, one wrong digit taken back, then 4, and Enter too early.
+    for code in [0x27, 0x1E, 0x1F, 0x20, 0x26, 0x2A, 0x21, 0x28, 0x04, 0x22] {
+        assert_eq!(press(&mut deck, Key(code)), []);
+    }
+    // A digit too many does not count.
+    assert_eq!(press(&mut deck, Key(0x22)), []);
+    assert_eq!(press(&mut deck, Key::ENTER), [Effect::Passkey(Some(12_345))]);
+    assert_eq!(told(&play(&mut deck, keys(&[A]))), [(Host::Usb, typed(4))]);
+    play(&mut deck, keys(&[]));
+    // The A1990's Escape is on the Touch Bar.
+    play(&mut deck, asked);
+    let escape = play(&mut deck, Input::TouchBar(Some(Press::Key(Key::ESCAPE))));
+    assert!(escape.contains(&Effect::Passkey(None)) && told(&escape).is_empty());
+    assert_eq!(told(&play(&mut deck, Input::TouchBar(None))), []);
+}
+
+#[test]
 fn the_caps_lock_light_follows_the_computer_in_use() {
     let mut deck = on(&[Host::Usb, Host::Bluetooth]);
     assert_eq!(play(&mut deck, Input::CapsLock(Host::Bluetooth, true)), []);
     assert_eq!(play(&mut deck, Input::Connected(Host::Usb, false)), [Effect::CapsLight(true)]);
     assert_eq!(play(&mut deck, Input::Connected(Host::Bluetooth, false)), [Effect::CapsLight(false)]);
+}
+
+#[test]
+fn the_touch_bar_hears_that_the_deck_is_in_use_but_not_too_often() {
+    let mut deck = on(&[]);
+    let mut hears = |now, input| {
+        let mut heard = false;
+        deck.handle(now, input, &mut |effect| heard |= effect == Effect::TouchBar(ToTouchBar::InUse));
+        heard
+    };
+    assert!(hears(5, keys(&[A])));
+    assert!(!hears(10_004, click(false)));
+    assert!(hears(10_005, click(false)));
+    assert!(!hears(30_000, Input::TouchBar(None)), "the bar knows that by itself");
+}
+
+#[test]
+fn the_touch_bar_sets_its_own_brightness_for_good() {
+    let mut deck = on(&[]);
+    let settings = Settings { touch_bar_brightness: 40, ..Settings::default() };
+    let command = || Input::Command(Command::BarBrightness(40));
+    let expected = [Effect::TouchBar(ToTouchBar::Brightness(40)), Effect::Save(settings)];
+    assert_eq!(play(&mut deck, command()), expected);
+    assert_eq!(play(&mut deck, command()), []);
 }
 
 #[test]
@@ -262,6 +344,7 @@ fn the_touch_bar_hears_everything_it_shows() {
     let mut expected = DeckState {
         model: Model::A1990,
         layer: Layer::Base,
+        fn_held: false,
         media_row: false,
         caps_lock: false,
         modifiers: 0,
@@ -269,14 +352,15 @@ fn the_touch_bar_hears_everything_it_shows() {
         battery: None,
         host: Some(Host::Usb),
         connected: deck.connected(),
+        pairing: None,
     };
     let effects = play(&mut deck, Input::Ready(Model::A1990));
     assert_eq!((state(&effects), effects.contains(&Effect::KeyLight(96))), (Some(expected), true));
 
-    expected.media_row = true;
+    (expected.fn_held, expected.media_row) = (true, true);
     expected.layer = Layer::Fn;
     assert_eq!(state(&play(&mut deck, with_fn(&[]))), Some(expected));
-    expected.media_row = false;
+    (expected.fn_held, expected.media_row) = (false, false);
     expected.layer = Layer::Navigation;
     assert_eq!(state(&play(&mut deck, keys(&[Key::CAPS_LOCK]))), Some(expected));
     play(&mut deck, keys(&[Key::CAPS_LOCK, Key::TAB]));

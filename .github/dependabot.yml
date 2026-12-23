@@ -6,6 +6,12 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # embassy-nrf 0.11 and embassy-rp 0.10 need the versions before these.
+      - dependency-name: embassy-sync
+        versions: [">=0.9"]
+      - dependency-name: embassy-usb
+        versions: [">=0.7"]
     groups:
       # Embassy's crates only work together in matching versions.
       embassy:

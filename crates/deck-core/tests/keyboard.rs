@@ -12,7 +12,10 @@ use deck_core::{
     keyboard::{
         Key, KeySet,
         debounce::Debouncer,
-        hid::{KEYBOARD_DESCRIPTOR, KeyboardReport, MediaKey, POINTER_AND_MEDIA_DESCRIPTOR, PointerReport},
+        hid::{
+            KEYBOARD_DESCRIPTOR, KEYBOARD_ID, KeyboardReport, MediaKey, POINTER_AND_MEDIA_DESCRIPTOR,
+            PointerReport, REPORT_MAP,
+        },
         keymap::{Layer, Options, Output, action},
         layers::{Layers, TAP_LENGTH, TAP_WITHIN},
         matrix::{A2141_LAYOUT, COLUMNS, Contacts, EXPANDER_A, EXPANDER_B, Layout, Matrix, Position, ROWS},
@@ -305,6 +308,14 @@ fn descriptors_match_the_reports() {
     assert_eq!(input_bits(KEYBOARD_DESCRIPTOR), ([(0, 8 * 8)].into(), 0));
     // One byte less than each report: the id is not in the descriptor's count.
     assert_eq!(input_bits(POINTER_AND_MEDIA_DESCRIPTOR), ([(1, 9 * 8), (2, 2 * 8)].into(), 0));
+}
+
+#[test]
+fn the_report_map_is_both_descriptors_with_an_id_for_the_keyboard() {
+    let (keyboard, rest) = REPORT_MAP.split_at(KEYBOARD_DESCRIPTOR.len() + 2);
+    assert_eq!(keyboard[6..8], [0x85, KEYBOARD_ID]);
+    assert_eq!([&keyboard[..6], &keyboard[8..]].concat(), KEYBOARD_DESCRIPTOR);
+    assert_eq!(rest, POINTER_AND_MEDIA_DESCRIPTOR);
 }
 
 /// Layers with a clock that moves 10 ms with every change of the keys.

@@ -22,8 +22,8 @@ defmt = "1.2"
 embedded-hal = "1.0"
 embedded-hal-async = "1.0"
 embedded-io-async = "0.7"
-embedded-storage = "0.3"
-heapless = "0.9"
+embedded-storage-async = "0.4"
+heapless = { version = "0.9", default-features = false, features = ["serde"] }
 postcard = { version = "1.1", default-features = false }
 proptest = "1"
 serde_json = "1"
@@ -43,6 +43,12 @@ embassy-time = { version = "0.5", features = ["defmt", "defmt-timestamp-uptime"]
 embassy-usb = { version = "0.6", default-features = false, features = ["defmt", "max-interface-count-4"] }
 panic-probe = { version = "1.0", features = ["print-defmt"] }
 static_cell = "2.1"
+
+# Bluetooth: Nordic's controller, a closed library that only runs on Nordic's chips, and an open host. All must fit embassy-nrf.
+bt-hci = "0.10"
+nrf-mpsl = { version = "0.4", features = ["critical-section-impl", "defmt", "nrf52840"] }
+nrf-sdc = { version = "0.4", features = ["central", "defmt", "nrf52840", "peripheral"] }
+trouble-host = { version = "0.8", default-features = false, features = ["default-packet-pool-mtu-128", "default-packet-pool-size-16", "defmt", "derive", "gatt", "l2cap-tx-queue-size-2", "security-p256-cortex-m4", "serde"] }
 
 [workspace.lints.rust]
 missing_docs = "deny"

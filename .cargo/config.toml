@@ -23,3 +23,7 @@ try-screen = "run --release --target thumbv8m.main-none-eabihf -p fw-touchbar --
 
 [env]
 DEFMT_LOG = { value = "info", force = false }
+# The pairing code has a part in C and assembler.
+CC_thumbv7em_none_eabihf = "clang"
+AR_thumbv7em_none_eabihf = "llvm-ar"
+C_INCLUDE_PATH = { value = "tools/include", relative = true }

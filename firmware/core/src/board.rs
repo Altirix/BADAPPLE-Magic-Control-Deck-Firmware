@@ -9,7 +9,7 @@ use embassy_nrf::{
         self,
         gpio::vals::{Dir, Input as InputBuffer, Pull as PullDown, Sense},
     },
-    peripherals, radio, saadc, spim, twim, usb,
+    peripherals, saadc, spim, twim,
 };
 
 use crate::{
@@ -18,16 +18,13 @@ use crate::{
 };
 
 bind_interrupts!(
-    /// The interrupts and what handles them.
+    /// The interrupts and what handles them. The radio's and USB's are in each program: Bluetooth takes over some.
     pub struct Irqs {
         TWISPI0 => twim::InterruptHandler<peripherals::TWISPI0>;
         TWISPI1 => twim::InterruptHandler<peripherals::TWISPI1>;
         SPI2 => spim::InterruptHandler<peripherals::SPI2>;
         UARTE0 => buffered_uarte::InterruptHandler<peripherals::UARTE0>;
         SAADC => saadc::InterruptHandler;
-        RADIO => radio::InterruptHandler<peripherals::RADIO>;
-        USBD => usb::InterruptHandler<peripherals::USBD>;
-        CLOCK_POWER => usb::vbus_detect::InterruptHandler;
     }
 );
 
@@ -105,8 +102,8 @@ pub struct Board {
     pub radio: Peri<'static, peripherals::RADIO>,
     /// The analogue converter.
     pub adc: Peri<'static, peripherals::SAADC>,
-    /// The controller of the chip's own flash.
-    pub flash: Peri<'static, peripherals::NVMC>,
+    /// What Bluetooth needs, the chip's own flash included.
+    pub bluetooth: fw_nrf::bluetooth::Parts,
     /// The watchdog.
     pub watchdog: Peri<'static, peripherals::WDT>,
 }
@@ -206,7 +203,7 @@ impl Board {
             usb: p.USBD,
             radio: p.RADIO,
             adc: p.SAADC,
-            flash: p.NVMC,
+            bluetooth: fw_nrf::bluetooth_parts!(p),
             watchdog: p.WDT,
         }
     }

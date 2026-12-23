@@ -7,6 +7,7 @@
 
 pub mod app;
 pub mod bench;
+pub mod bluetooth;
 pub mod board;
 pub mod i2c;
 pub mod keyboard;

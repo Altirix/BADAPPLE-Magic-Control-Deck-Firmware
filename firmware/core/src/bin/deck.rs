@@ -2,29 +2,41 @@
 #![no_std]
 #![no_main]
 
-use deck_core::{keyboard::matrix::Matrix, power::Cutoff, selftest::Model};
+use deck_core::{keyboard::matrix::Matrix, power::Cutoff, selftest::Model, settings::Settings};
 use defmt_rtt as _;
 use embassy_executor::{SpawnError, Spawner};
 use embassy_nrf::{
-    Peri, peripherals,
+    Peri, bind_interrupts, peripherals,
     wdt::{self, HaltConfig, WatchdogHandle},
 };
 use embassy_sync::mutex::Mutex;
 use fw_core::{
-    app,
-    board::{Board, Irqs},
+    app, bluetooth,
+    board::Board,
     i2c::{Device, SharedBus},
     keyboard, led, link,
     power::{self, Power},
     storage::{self, Storage},
     trackpad,
 };
-use fw_nrf::{Supply, usb};
+use fw_nrf::{Supply, bluetooth::Role, usb};
+use nrf_mpsl::{ClockInterruptHandler, HighPrioInterruptHandler, LowPrioInterruptHandler};
 use panic_probe as _;
 use static_cell::StaticCell;
 
 /// Ticks of the 32.768 kHz clock: 10 s.
 const WATCHDOG_TICKS: u32 = 327_680;
+
+bind_interrupts!(
+    struct Irqs {
+        RADIO => HighPrioInterruptHandler;
+        TIMER0 => HighPrioInterruptHandler;
+        RTC0 => HighPrioInterruptHandler;
+        EGU0_SWI0 => LowPrioInterruptHandler;
+        CLOCK_POWER => ClockInterruptHandler, embassy_nrf::usb::vbus_detect::InterruptHandler;
+        USBD => embassy_nrf::usb::InterruptHandler<peripherals::USBD>;
+    }
+);
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
@@ -40,9 +52,20 @@ async fn start(spawner: Spawner, mut board: Board) -> Result<(), SpawnError> {
     let reset = fw_nrf::take_reset_reasons();
     defmt::info!("deck {}, reset reasons {=u32:b}", env!("CARGO_PKG_VERSION"), reset.0);
 
-    let mut storage = Storage::new(board.flash);
-    app::start(storage.load());
-    spawner.spawn(storage::run(storage)?);
+    // Bluetooth owns the flash from here on, so it comes before the settings.
+    match fw_nrf::bluetooth::start(spawner, board.bluetooth, Irqs, Role::Peripheral(bluetooth::LINKS)).await {
+        Ok(fw_nrf::bluetooth::Bluetooth { controller, flash }) => {
+            let mut storage = Storage::new(flash);
+            app::start(storage.settings().await);
+            let bonds = storage.bonds().await;
+            spawner.spawn(storage::run(storage)?);
+            spawner.spawn(bluetooth::run(controller, bonds)?);
+        }
+        Err(reason) => {
+            defmt::error!("no Bluetooth, and the settings can't be read: {}", reason);
+            app::start(Settings::default());
+        }
+    }
     spawner.spawn(app::clock()?);
     spawner.spawn(app::cable()?);
     spawner.spawn(led::run(board.led)?);

@@ -21,6 +21,10 @@ embassy-sync.workspace = true
 embassy-time.workspace = true
 fw-nrf.workspace = true
 heapless.workspace = true
+nrf-mpsl.workspace = true
+nrf-sdc.workspace = true
+serde.workspace = true
+trouble-host = { workspace = true, features = ["peripheral"] }
 panic-probe.workspace = true
 static_cell.workspace = true
 embedded-hal-async.workspace = true

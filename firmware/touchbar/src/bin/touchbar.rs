@@ -73,6 +73,7 @@ async fn answer(link: &mut ToCore, display: &mut Display, results: &Results) -> 
             }
             Ok(())
         }
+        ToTouchBar::InUse => Ok(()),
         ToTouchBar::SelfTest => {
             for &(check, outcome) in results {
                 link.send(FromTouchBar::Check { check, outcome }).await?;

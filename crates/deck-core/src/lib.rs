@@ -17,6 +17,7 @@ pub mod outbox;
 pub mod panel;
 pub mod pcal6416a;
 pub mod power;
+pub mod radio;
 pub mod selftest;
 pub mod settings;
 pub mod store;

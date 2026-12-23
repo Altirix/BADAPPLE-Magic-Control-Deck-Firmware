@@ -23,6 +23,8 @@ impl Key {
     pub const NONE: Self = Self(0x00);
     /// Enter.
     pub const ENTER: Self = Self(0x28);
+    /// Escape.
+    pub const ESCAPE: Self = Self(0x29);
     /// Backspace.
     pub const BACKSPACE: Self = Self(0x2A);
     /// Tab.
@@ -67,6 +69,16 @@ impl Key {
     pub const RIGHT_ALT: Self = Self(0xE6);
     /// Right GUI (command).
     pub const RIGHT_GUI: Self = Self(0xE7);
+
+    /// The digit on the key, in the row above the letters.
+    #[must_use]
+    pub const fn digit(self) -> Option<u8> {
+        match self.0 {
+            code @ 0x1E..=0x26 => Some(code.saturating_sub(0x1D)),
+            0x27 => Some(0),
+            _ => None,
+        }
+    }
 
     /// The key's bit in a HID modifier byte, if it is a modifier.
     #[must_use]
