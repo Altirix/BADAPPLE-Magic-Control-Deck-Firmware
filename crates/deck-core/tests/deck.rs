@@ -342,6 +342,7 @@ fn the_touch_bar_hears_everything_it_shows() {
     };
     let mut deck = on(&[Host::Usb]);
     let mut expected = DeckState {
+        updating: None,
         model: Model::A1990,
         layer: Layer::Base,
         fn_held: false,
@@ -385,7 +386,7 @@ fn the_touch_bar_hears_everything_it_shows() {
     // After its restart it hears it all again.
     let effects = play(&mut deck, Input::TouchBarStarted);
     assert_eq!(
-        (state(&effects), effects[0]),
+        (state(&effects), effects[0].clone()),
         (Some(expected), Effect::TouchBar(ToTouchBar::Brightness(160)))
     );
 }

@@ -3,9 +3,11 @@
 //! While it runs, the flash and the crystal are only used through it, and no other interrupt may have its priority.
 
 use deck_core::selftest::Reason;
+use embassy_embedded_hal::flash::partition::Partition;
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
 use embassy_nrf::{Peri, interrupt, pac, peripherals, rng::Rng};
+use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
 use nrf_mpsl::{
     ClockInterruptHandler, Flash, HighPrioInterruptHandler, LowPrioInterruptHandler,
     MultiprotocolServiceLayer, SessionMem, raw,
@@ -119,13 +121,18 @@ impl<T> Interrupts for T where
 {
 }
 
+/// The chip's flash, for more than one task.
+pub type SharedFlash = Mutex<NoopRawMutex, Flash<'static>>;
+/// The same, or a part of it, as each of them has it.
+pub type FlashPart = Partition<'static, NoopRawMutex, Flash<'static>>;
+
 /// The controller, running.
 #[expect(missing_debug_implementations, reason = "holds peripherals, which have no state to print")]
 pub struct Bluetooth {
     /// Takes commands from the host half.
     pub controller: SoftdeviceController<'static>,
     /// The chip's flash, written in the gaps between the radio's appointments.
-    pub flash: Flash<'static>,
+    pub flash: &'static SharedFlash,
 }
 
 /// Starts the controller. The crystal stays on from here: USB needs it, and the pointer has no patience for its start.
@@ -141,6 +148,7 @@ pub async fn start(
     static LAYER: StaticCell<MultiprotocolServiceLayer<'static>> = StaticCell::new();
     static SESSIONS: StaticCell<SessionMem<1>> = StaticCell::new();
     static MEM: StaticCell<Mem<MEMORY>> = StaticCell::new();
+    static FLASH: StaticCell<SharedFlash> = StaticCell::new();
     static RNG: StaticCell<Rng<'static, embassy_nrf::mode::Blocking>> = StaticCell::new();
 
     let refused = |step: &'static str| {
@@ -202,7 +210,8 @@ pub async fn start(
     let rng = RNG.init(Rng::new_blocking(parts.rng));
     let controller =
         builder.build(peripherals, rng, layer, MEM.init(Mem::new())).map_err(refused("the controller"))?;
-    Ok(Bluetooth { controller, flash: Flash::take(layer, parts.flash) })
+    let flash = FLASH.init(Mutex::new(Flash::take(layer, parts.flash)));
+    Ok(Bluetooth { controller, flash })
 }
 
 /// The constants are small, but of a wider type than the settings.

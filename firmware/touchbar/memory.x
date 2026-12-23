@@ -1,7 +1,8 @@
-/* RP2354A: 2 MB of flash in the package. The ROM looks for the start block in the first 4K. */
+/* RP2354A: the place of the program that runs, as in `deck_core::update::RP2354A`. The start block is the bootloader's
+   business, and does no harm here. */
 MEMORY
 {
-  FLASH : ORIGIN = 0x10000000, LENGTH = 2048K
+  FLASH : ORIGIN = 0x10009000, LENGTH = 512K
   RAM : ORIGIN = 0x20000000, LENGTH = 512K
 }
 

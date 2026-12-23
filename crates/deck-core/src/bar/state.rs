@@ -36,6 +36,7 @@ impl State {
             host: None,
             connected: Hosts::NONE,
             pairing: None,
+            updating: None,
         },
         brightness: 160,
         pairing: None,

@@ -21,7 +21,7 @@ use crate::{
     i2c::{Device, PdBuses, Port, SharedBus},
     led::{self, Light, Trouble},
     rails::Rails,
-    settings, storage,
+    settings, storage, update,
 };
 
 /// Sent once, when the trackpad and the keyboard have power.
@@ -113,6 +113,8 @@ impl Power {
                 if released.is_err() {
                     self.switch_off(WakeOn::ChargerOrButton).await;
                 }
+                // Allows an update, if one asks.
+                update::PRESSED.signal(Instant::now().as_millis());
             }
         }
     }

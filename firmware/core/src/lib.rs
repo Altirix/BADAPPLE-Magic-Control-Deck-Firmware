@@ -19,3 +19,4 @@ pub mod settings;
 pub mod start;
 pub mod storage;
 pub mod trackpad;
+pub mod update;

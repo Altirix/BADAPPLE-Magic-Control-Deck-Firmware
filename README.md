@@ -1,7 +1,7 @@
 # BadApple Magic Control Deck firmware
 
-Firmware for the control deck's three controllers, in Rust on [Embassy](https://embassy.dev). The boards are not
-built yet, so nothing here has run on hardware.
+Firmware for the control deck's three controllers, in Rust on [Embassy](https://embassy.dev). Nothing here
+has run on hardware yet.
 
 | Crate | What it is |
 |---|---|
@@ -12,6 +12,8 @@ built yet, so nothing here has run on hardware.
 | `firmware/touchbar` | The Touch Bar board's RP2354A: `touchbar`, which runs its own tests at every start, `try-screen` and `try-touch` |
 | `firmware/dongle` | The dongle's nRF52840: `dongle` and `dongle-selftest` |
 | `firmware/nrf` | What both nRF52840 boards share |
+| `firmware/boot-nrf`, `firmware/boot-rp` | The bootloaders of the nRF52840 and the RP2354A |
+| `crates/update-deck` | `cargo update-deck`, which loads new firmware over USB |
 
 One image serves every build: it works out the model (A1990 or A2141) and the battery at start-up.
 
@@ -48,7 +50,8 @@ cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo clippy --target thumbv7em-none-eabihf -p fw-nrf -p fw-core -p fw-dongle -- -D warnings
-cargo clippy --target thumbv8m.main-none-eabihf -p fw-touchbar -- -D warnings
+cargo clippy --target thumbv7em-none-eabihf -p boot-nrf -- -D warnings
+cargo clippy --target thumbv8m.main-none-eabihf -p boot-rp -p fw-touchbar -- -D warnings
 ```
 
 CI runs these, a coverage floor of 90 %, the dependency and spelling checks, and builds every image. `main` only
@@ -59,10 +62,20 @@ takes pull requests that pass.
 Go through "Before power" in the hardware repository's `docs/bring-up.md` first. Then load each board over SWD. The
 log appears in the same window.
 
+Every controller needs its bootloader, `boot-nrf` or `boot-rp`, once and before anything else. It prints nothing: stop it
+with Ctrl+C when it runs.
+
 ```powershell
+# Core board
+cargo boot-nrf
 cargo deck-selftest
+# Touch Bar board
+cargo boot-rp
 cargo touchbar
+# Core board
 cargo deck-selftest
+# Dongle
+cargo boot-nrf
 cargo dongle-selftest
 ```
 
@@ -183,9 +196,35 @@ of a day, and the debug probe can come off once it runs.
 The result is what the deck can use: it stops at 3.45 V a cell, with a few percent left. The charger's data sheet gives
 no accuracy for the current out of the battery, so compare it with a meter in the battery's lead once before trusting it.
 
+## Updates
+
+With the bootloaders and one version of the firmware on the boards, new versions come over USB, without the probe:
+
+```powershell
+cargo update-deck
+```
+
+It builds the firmware and sends it to both of the deck's controllers. Plug the deck in with a USB cable, and press its
+power button briefly when the tool asks. `cargo update-deck core` and `cargo update-deck touchbar` do only one of them.
+The transfer takes about a minute, and the deck another minute to change over, in which it is dark.
+
+For the dongle, plug it in and start this within a minute:
+
+```powershell
+cargo update-deck dongle
+```
+
+- A new version has to run for ten seconds before it stays, and the Touch Bar's also has to hear from the core. If it
+  hangs or restarts before that, the old one comes back at the next start.
+- The power may go at any time. The change goes on where it was.
+- An image is only checked for damage, not for who made it. That is what the button is for: a program on the computer
+  can't change the firmware by itself.
+- On Linux, the user needs write access to the USB device.
+- Every program is linked for its place behind the bootloader. The places are in `crates/deck-core/src/update.rs`.
+
 ## Not written yet
 
-Updates over USB.
+Updates over the radio: the deck needs a cable for them.
 The USB ids are the test ids of pid.codes and must be replaced before anyone else gets a deck.
 
 ## The trackpad

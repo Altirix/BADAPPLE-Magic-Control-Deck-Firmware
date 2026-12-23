@@ -19,10 +19,9 @@ use embassy_sync::{
 };
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use fw_nrf::{
-    bluetooth::Bluetooth,
+    bluetooth::{Bluetooth, FlashPart},
     usb::{self, CAPS_LOCK, CONNECTED, FINE_WHEELS},
 };
-use nrf_mpsl::Flash;
 use nrf_sdc::SoftdeviceController;
 use static_cell::StaticCell;
 use trouble_host::{advertise::AdStructure, prelude::*};
@@ -94,7 +93,8 @@ pub async fn run(bluetooth: Bluetooth) {
     static RESOURCES: StaticCell<HostResources<DefaultPacketPool, 1, 3, 1, 2>> = StaticCell::new();
     static STACK: StaticCell<Stack> = StaticCell::new();
 
-    let Bluetooth { controller, mut flash } = bluetooth;
+    let Bluetooth { controller, flash } = bluetooth;
+    let mut flash = fw_nrf::update::all_of(flash);
     let bond = match BOND.load(&mut flash).await {
         Ok(bond) => bond,
         Err(error) => {
@@ -170,7 +170,7 @@ impl Dongle {
     }
 
     /// Finds the deck and stays with it, again and again.
-    async fn serve(&self, flash: &mut Flash<'static>) -> ! {
+    async fn serve(&self, flash: &mut FlashPart) -> ! {
         let mut central = self.stack.central();
         loop {
             STATUS.signal(if self.is_open() { Status::Open } else { Status::Searching });
@@ -188,7 +188,7 @@ impl Dongle {
     async fn meet(
         &self,
         central: &mut Central<'static, Controller, DefaultPacketPool>,
-        flash: &mut Flash<'static>,
+        flash: &mut FlashPart,
     ) -> Result<(), Problem> {
         let (address, meeting) = self.look(central).await?;
         defmt::info!("found a deck: {}", meeting);

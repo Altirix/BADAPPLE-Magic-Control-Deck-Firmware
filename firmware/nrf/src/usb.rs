@@ -1,8 +1,9 @@
-//! The USB keyboard and pointer. The deck uses it over a cable, the dongle will for the radio link.
+//! The USB keyboard and pointer, and the way in for updates. The deck uses it over a cable, the dongle for the radio link.
 
 use deck_core::{
     keyboard::hid::{KEYBOARD_DESCRIPTOR, MediaKey, POINTER_AND_MEDIA_DESCRIPTOR, POINTER_ID, PointerReport},
     outbox::{Outbox, Report},
+    update::{USB_CLASS, USB_PROTOCOL},
 };
 use embassy_executor::{SpawnError, Spawner};
 use embassy_futures::select::{Either, select};
@@ -24,15 +25,21 @@ use embassy_usb::{
         HidWriter, ReportId, RequestHandler, State,
     },
     control::OutResponse,
+    msos::{self, windows_version},
 };
 use static_cell::StaticCell;
 
-use crate::mailbox::Mailbox;
+use crate::{mailbox::Mailbox, update};
 
 /// The test ids of pid.codes. They must be replaced before anyone else gets a deck.
 pub const VENDOR: u16 = 0x1209;
 /// The other half of them.
 pub const PRODUCT: u16 = 0x0001;
+
+/// Which request Windows uses to read what is meant for it.
+const MICROSOFT_VENDOR_CODE: u8 = 0x20;
+/// The name under which Windows programs find the interface for updates.
+const UPDATE_INTERFACE: &str = "{4C6F1B0A-5D0E-4B51-9C0B-6E2D7A3F9A51}";
 
 type Driver = usb::Driver<'static, HardwareVbusDetect>;
 
@@ -71,7 +78,8 @@ pub fn start(
     product: &'static str,
 ) -> Result<(), SpawnError> {
     static CONFIGURATION: StaticCell<[u8; 256]> = StaticCell::new();
-    static BOS: StaticCell<[u8; 32]> = StaticCell::new();
+    static MICROSOFT: StaticCell<[u8; 256]> = StaticCell::new();
+    static BOS: StaticCell<[u8; 64]> = StaticCell::new();
     static CONTROL: StaticCell<[u8; 64]> = StaticCell::new();
     static KEYBOARD: StaticCell<State<'static>> = StaticCell::new();
     static POINTER: StaticCell<State<'static>> = StaticCell::new();
@@ -88,8 +96,8 @@ pub fn start(
         driver,
         config,
         CONFIGURATION.init([0; 256]),
-        BOS.init([0; 32]),
-        &mut [],
+        BOS.init([0; 64]),
+        MICROSOFT.init([0; 256]),
         CONTROL.init([0; 64]),
     );
     let keyboard = HidReaderWriter::<_, 1, 8>::new(
@@ -116,10 +124,24 @@ pub fn start(
             hid_boot_protocol: HidBootProtocol::None,
         },
     );
+    // Windows gives the interface for updates its own general driver when it is asked like this.
+    builder.msos_descriptor(windows_version::WIN8_1, MICROSOFT_VENDOR_CODE);
+    let mut function = builder.function(USB_CLASS, 0, USB_PROTOCOL);
+    function.msos_feature(msos::CompatibleIdFeatureDescriptor::new("WINUSB", ""));
+    function.msos_feature(msos::RegistryPropertyFeatureDescriptor::new(
+        "DeviceInterfaceGUIDs",
+        msos::PropertyData::RegMultiSz(&[UPDATE_INTERFACE]),
+    ));
+    let mut interface = function.interface();
+    let mut endpoints = interface.alt_setting(USB_CLASS, 0, USB_PROTOCOL, None);
+    let requests = endpoints.endpoint_bulk_out(None, 64);
+    let answers = endpoints.endpoint_bulk_in(None, 64);
+    drop(function);
     builder.handler(CABLE.init(Cable));
     let (reader, keyboard) = keyboard.split();
     spawner.spawn(device(builder.build())?);
     spawner.spawn(lights(reader)?);
+    spawner.spawn(update::carry(requests, answers)?);
     spawner.spawn(writer(keyboard, pointer)?);
     Ok(())
 }

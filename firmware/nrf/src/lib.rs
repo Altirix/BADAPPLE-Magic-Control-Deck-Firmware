@@ -6,13 +6,16 @@ pub mod bluetooth;
 pub mod checks;
 pub mod mailbox;
 pub mod radio;
+pub mod update;
 pub mod usb;
 
+use deck_core::update::NRF_WATCHDOG_TICKS;
 use embassy_nrf::{
-    Peripherals,
+    Peri, Peripherals,
     config::{Config, HfclkSource, LfclkSource, Reg0Voltage},
     interrupt::{Interrupt, InterruptExt as _, Priority},
-    pac,
+    pac, peripherals,
+    wdt::{self, HaltConfig, WatchdogHandle},
 };
 
 /// How the chip gets its supply.
@@ -54,6 +57,21 @@ pub fn start(supply: Supply) -> Peripherals {
     }
     calibrate_rc();
     peripherals
+}
+
+/// Starts the watchdog, or takes it over from the bootloader, which starts it with the same settings before it tries a
+/// new program.
+#[must_use]
+pub fn watchdog(peripheral: Peri<'static, peripherals::WDT>) -> Option<WatchdogHandle> {
+    let mut config = wdt::Config::default();
+    config.timeout_ticks = NRF_WATCHDOG_TICKS;
+    config.action_during_debug_halt = HaltConfig::Pause;
+    if let Ok((_, [handle])) = wdt::Watchdog::try_new::<_, 1>(peripheral, config) {
+        Some(handle)
+    } else {
+        defmt::error!("the watchdog already runs with other settings");
+        None
+    }
 }
 
 /// Trims the RC oscillator against the crystal, which takes about 16 ms. The Bluetooth controller repeats it by itself.
