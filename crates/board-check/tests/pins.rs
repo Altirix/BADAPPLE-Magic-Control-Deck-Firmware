@@ -94,3 +94,20 @@ fn sources(directory: &Path) -> Vec<std::path::PathBuf> {
     }
     found
 }
+
+/// The change between the display's two modes goes to the registers by number.
+#[test]
+fn display_lanes_match_the_schematic() {
+    let (source, pins) = (firmware("touchbar"), netlist("touchbar"));
+    let lanes: [(&str, &[(&str, &str)]); 5] = [
+        ("CLOCK_LOW: u32 = 1 << 9;", &[("PIN_9", "DSI_LP_CLK")]),
+        ("POSITIVE_LOW: u32 = 1 << 10;", &[("PIN_10", "DSI_LP_D0P")]),
+        ("NEGATIVE_LOW: u32 = 1 << 11;", &[("PIN_11", "DSI_LP_D0N")]),
+        ("CLOCK_HIGH: [usize; 2] = [12, 13];", &[("PIN_12", "DSI_HS_CLKP"), ("PIN_13", "DSI_HS_CLKN")]),
+        ("DATA_HIGH: [usize; 2] = [14, 15];", &[("PIN_14", "DSI_HS_D0P"), ("PIN_15", "DSI_HS_D0N")]),
+    ];
+    for (line, nets) in lanes {
+        assert!(source.contains(line), "{line}");
+        assert!(nets.iter().all(|(pin, net)| pins[*pin] == *net), "{line}");
+    }
+}

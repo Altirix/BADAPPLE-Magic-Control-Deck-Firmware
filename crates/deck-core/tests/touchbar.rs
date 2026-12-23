@@ -14,7 +14,7 @@ use deck_core::{
         DeckState, FromTouchBar, Link, MAX_FRAME, PROTOCOL, Press, Receiver, ToTouchBar, TouchBarCheck,
         encode,
     },
-    panel::{LINE_BYTES, Lane, START_UP, Step, brightness, packet, send_low_power},
+    panel::{LINE_BYTES, Lane, START_UP, Step, brightness, packet, send_low_power, window},
     selftest::{Model, Outcome, Reason},
 };
 use embassy_futures::block_on;
@@ -189,6 +189,7 @@ fn the_start_up_commands_all_fit() {
         Step::Wait(ms) => *ms <= 200,
     }));
     assert_eq!(brightness(9), [0x51, 9]);
+    assert_eq!(window(0, 2_169), [0x2B, 0x00, 0x00, 0x08, 0x79]);
     assert!(
         packet(&[0; LINE_BYTES + 1]).is_some()
             && packet(&[]).is_none()

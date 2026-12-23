@@ -29,6 +29,7 @@ proptest = "1"
 serde_json = "1"
 serde = { version = "1", default-features = false, features = ["derive"] }
 
+critical-section = "1.2"
 cortex-m = { version = "0.7", features = ["inline-asm"] }
 cortex-m-rt = "0.7"
 defmt-rtt = "1.3"

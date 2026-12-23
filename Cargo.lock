@@ -956,6 +956,7 @@ version = "0.1.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
+ "critical-section",
  "deck-core",
  "defmt",
  "defmt-rtt",
