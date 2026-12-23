@@ -8,6 +8,7 @@
 pub mod applespi;
 pub mod bq25792;
 pub mod ch224q;
+pub mod deck;
 pub mod gauge;
 pub mod keyboard;
 pub mod link;
@@ -17,4 +18,6 @@ pub mod pcal6416a;
 pub mod pointer;
 pub mod power;
 pub mod selftest;
+pub mod settings;
+pub mod store;
 pub mod test_card;

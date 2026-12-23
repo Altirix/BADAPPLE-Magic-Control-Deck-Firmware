@@ -1,5 +1,7 @@
 //! From fingers to a mouse: one finger moves, two scroll, and a click counts the fingers.
 
+use serde::{Deserialize, Serialize};
+
 use crate::{applespi::Touches, keyboard::hid::PointerReport};
 
 const LEFT: u8 = 1;
@@ -7,7 +9,7 @@ const RIGHT: u8 = 2;
 const MIDDLE: u8 = 4;
 
 /// How trackpad units become mouse counts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Speed {
     /// Trackpad units for one count of movement.

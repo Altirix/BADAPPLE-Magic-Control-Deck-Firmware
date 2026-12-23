@@ -69,7 +69,7 @@ impl Tally {
 }
 
 /// Which palmrest the boards are in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Model {
     /// 15-inch: the trackpad's controller scans the keyboard.

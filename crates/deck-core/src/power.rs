@@ -3,8 +3,9 @@
 use embedded_hal_async::{delay::DelayNs, i2c::I2c};
 
 use crate::{
-    bq25792::{Bq25792, Cells, Error, Measurements, Watchdog},
+    bq25792::{Bq25792, Cells, ChargeState, Error, Measurements, Status, Watchdog},
     ch224q::Source,
+    deck::{Battery, Charge},
     gauge::Readings,
 };
 
@@ -246,4 +247,56 @@ impl Cutoff {
         self.tripped |= self.low_samples >= CUTOFF_SAMPLES;
         self.tripped
     }
+}
+
+/// Puts one round of readings into what the deck shows. An Apple pack's `gauge` knows its charge best.
+#[must_use]
+pub fn battery(cells: Cells, now: Measurements, status: Status, gauge: Option<&Readings>) -> Battery {
+    let charge = match (status.vbus_present, status.charge) {
+        (false, _) => Charge::Discharging,
+        (true, ChargeState::Charging) => Charge::Charging,
+        (true, ChargeState::Finishing) => Charge::NearlyFull,
+        (true, ChargeState::Done) => Charge::Full,
+        (true, ChargeState::Idle | ChargeState::Reserved) => Charge::Paused,
+    };
+    let round_mv = |mv: u16| (mv.saturating_add(50) / 100).saturating_mul(100);
+    Battery {
+        percent: Some(gauge.map_or_else(|| estimate_percent(cells, now.vbat_mv), |gauge| gauge.percent)),
+        charge,
+        voltage_mv: round_mv(now.vbat_mv),
+        current_ma: (now.ibat_ma / 50).saturating_mul(50),
+        input_mv: if status.vbus_present { round_mv(now.vbus_mv) } else { 0 },
+        minutes: None,
+    }
+}
+
+/// Cell voltage and charge left, at a light load: generic lithium-polymer figures, empty at the cut-off.
+const CHARGE: [(u16, u16); 9] = [
+    (CUTOFF_CELL_MV, 0),
+    (3_600, 10),
+    (3_700, 25),
+    (3_750, 40),
+    (3_800, 52),
+    (3_900, 68),
+    (4_000, 80),
+    (4_100, 92),
+    (4_180, 100),
+];
+
+/// Estimates the charge left, in percent, of a pack without a gauge. It reads high while charging.
+#[must_use]
+pub fn estimate_percent(cells: Cells, vbat_mv: u16) -> u8 {
+    let cell = vbat_mv.checked_div(cells.count()).unwrap_or(0);
+    let mut below = (CUTOFF_CELL_MV, 0);
+    for above in CHARGE {
+        if cell < above.0 {
+            let part = u32::from(cell.saturating_sub(below.0))
+                .saturating_mul(u32::from(above.1.saturating_sub(below.1)))
+                .checked_div(u32::from(above.0.saturating_sub(below.0)))
+                .unwrap_or(0);
+            return u8::try_from(part.saturating_add(u32::from(below.1))).unwrap_or(100);
+        }
+        below = above;
+    }
+    100
 }

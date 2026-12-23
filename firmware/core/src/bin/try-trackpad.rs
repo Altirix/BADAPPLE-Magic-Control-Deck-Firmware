@@ -5,11 +5,11 @@
 
 use deck_core::{
     applespi::{Command, Event},
-    pointer::Pointer,
+    pointer::{Pointer, Speed},
 };
 use defmt_rtt as _;
 use embassy_executor::Spawner;
-use fw_core::{bench, board::Board, settings, trackpad::Trackpad};
+use fw_core::{bench, board::Board, trackpad::Trackpad};
 use fw_nrf::Supply;
 use panic_probe as _;
 
@@ -28,7 +28,7 @@ async fn main(spawner: Spawner) {
             Err(problem) => defmt::error!("the trackpad did not take {}: {}", command, problem),
         }
     }
-    let mut pointer = Pointer::new(settings::POINTER);
+    let mut pointer = Pointer::new(Speed::default());
     loop {
         match bench::next_event(&mut trackpad).await {
             Some(Event::Touches(touches)) => {

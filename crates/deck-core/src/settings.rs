@@ -1,0 +1,36 @@
+//! What the user can change, and keeps when the deck is off.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{deck::Host, keyboard::keymap::Options, pointer::Speed};
+
+/// Raise this with every change to [`Settings`]. Settings of another version are dropped for the defaults.
+pub const VERSION: u8 = 1;
+
+/// The settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Settings {
+    /// How the keys are laid out.
+    pub keyboard: Options,
+    /// How fast the pointer moves and scrolls.
+    pub pointer: Speed,
+    /// Keyboard light, 0 to 255.
+    pub key_light: u8,
+    /// Touch Bar brightness, 0 to 255.
+    pub touch_bar_brightness: u8,
+    /// The computer to use whenever it can be reached. `None` takes the best one.
+    pub preferred_host: Option<Host>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            keyboard: Options::default(),
+            pointer: Speed::default(),
+            key_light: 96,
+            touch_bar_brightness: 160,
+            preferred_host: None,
+        }
+    }
+}

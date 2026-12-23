@@ -5,14 +5,15 @@
 //! `src/bin/try-*.rs` try one part each by hand.
 #![no_std]
 
+pub mod app;
 pub mod bench;
 pub mod board;
 pub mod i2c;
-pub mod input;
 pub mod keyboard;
 pub mod led;
 pub mod link;
 pub mod power;
 pub mod rails;
 pub mod settings;
+pub mod storage;
 pub mod trackpad;

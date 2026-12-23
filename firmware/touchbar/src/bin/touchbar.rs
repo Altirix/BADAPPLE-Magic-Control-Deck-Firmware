@@ -62,8 +62,8 @@ async fn answer(link: &mut ToCore, display: &mut Display, results: &Results) -> 
             display.brightness(level);
             Ok(())
         }
-        // For the keys drawn on the bar, once there are any.
-        ToTouchBar::FnHeld(_) => Ok(()),
+        // For the bar's layout, once there is one.
+        ToTouchBar::State(_) => Ok(()),
         ToTouchBar::SelfTest => {
             for &(check, outcome) in results {
                 link.send(FromTouchBar::Check { check, outcome }).await?;

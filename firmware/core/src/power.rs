@@ -3,6 +3,7 @@
 use deck_core::{
     bq25792::{Bq25792, Error, Measurements, Watchdog},
     ch224q::{Ch224q, Source},
+    deck,
     gauge::Gauge,
     power::{self, Cutoff, Pack, StartUp},
     selftest::{Model, PowerBus},
@@ -14,7 +15,7 @@ use embassy_time::{Delay, Duration, Timer, with_timeout};
 use heapless::Vec;
 
 use crate::{
-    board,
+    app, board,
     i2c::{Device, PdBuses, Port, SharedBus},
     led::{self, Light, Trouble},
     rails::Rails,
@@ -116,6 +117,9 @@ impl Power {
         let found = StartUp::decide(Pack::identify(cells, gauge.as_ref()), now.vbat_mv);
         defmt::debug!("{}, {}, {}", found, now, status);
 
+        let battery = found.pack().map(|_| power::battery(cells, now, status, gauge.as_ref()));
+        app::handle(deck::Input::Battery(battery));
+
         if memory.reversed {
             led::show(Light::Trouble(Trouble::ReversedBattery));
         } else if let Some(pack) = found.pack() {
@@ -169,6 +173,7 @@ impl Power {
             Ok(model) => {
                 defmt::info!("{}, {}", model, pack);
                 memory.running = true;
+                app::handle(deck::Input::Ready(model));
                 READY.signal(model);
             }
             Err(reason) => {

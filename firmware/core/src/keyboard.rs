@@ -1,14 +1,22 @@
 //! The A2141's keyboard: the matrix behind two expanders, and the light.
 
-use deck_core::keyboard::{
-    debounce::Debouncer,
-    matrix::{A2141_LAYOUT, Matrix},
+use deck_core::{
+    deck::Input,
+    keyboard::{
+        KeySet,
+        debounce::Debouncer,
+        matrix::{A2141_LAYOUT, Matrix},
+    },
 };
 use embassy_nrf::pwm::{DutyCycle, SimpleConfig, SimplePwm};
 use embassy_time::{Ticker, Timer};
-use fw_nrf::usb::CAPS_LOCK;
 
-use crate::{board::KeyLightPort, i2c::Device, input, settings};
+use crate::{
+    app::{self, CAPS_LIGHT, KEY_LIGHT},
+    board::KeyLightPort,
+    i2c::Device,
+    settings,
+};
 
 /// Counts of the 16 MHz clock in one period: 8 kHz.
 const LIGHT_PERIOD: u16 = 2_000;
@@ -20,7 +28,7 @@ pub async fn run(mut matrix: Matrix<Device>) -> ! {
         if let Err(error) = scan(&mut matrix).await {
             defmt::warn!("the keyboard's expanders stopped answering: {}", error);
         }
-        input::keyboard(deck_core::keyboard::KeySet::EMPTY);
+        app::handle(Input::Keys(KeySet::EMPTY));
         Timer::after_millis(100).await;
     }
 }
@@ -35,9 +43,9 @@ async fn scan(
         let contacts = matrix.scan().await?;
         // Keep the last state while the keys held can't be told apart.
         if !contacts.is_ambiguous() {
-            input::keyboard(debouncer.update(&contacts).keys(&A2141_LAYOUT));
+            app::handle(Input::Keys(debouncer.update(&contacts).keys(&A2141_LAYOUT)));
         }
-        if let Some(on) = CAPS_LOCK.try_take() {
+        if let Some(on) = CAPS_LIGHT.try_take() {
             matrix.set_caps_led(on).await?;
         }
         ticker.next().await;
@@ -69,10 +77,11 @@ impl KeyLight {
     }
 }
 
-/// Sets the light and keeps it.
+/// Sets the light whenever it changes.
 #[embassy_executor::task]
-pub async fn light(port: KeyLightPort) {
+pub async fn light(port: KeyLightPort) -> ! {
     let mut light = KeyLight::new(port);
-    light.set(settings::KEY_LIGHT);
-    core::future::pending::<()>().await;
+    loop {
+        light.set(KEY_LIGHT.wait().await);
+    }
 }

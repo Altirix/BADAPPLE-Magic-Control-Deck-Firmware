@@ -6,6 +6,7 @@
 #![expect(clippy::panic, reason = "only tests use this crate, and a chip used wrongly must fail them")]
 
 mod charger;
+mod flash;
 mod matrix;
 mod trackpad;
 
@@ -16,6 +17,7 @@ use embedded_hal_async::{
     delay::DelayNs,
     i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation, SevenBitAddress},
 };
+pub use flash::{Flash, PowerLost};
 pub use matrix::{ExpanderPins, Keyboard};
 pub use trackpad::{SelectPin, TrackpadChip};
 

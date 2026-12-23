@@ -23,7 +23,7 @@ use embassy_sync::{
 };
 use embassy_time::{Duration, Timer, with_timeout};
 use embassy_usb::{
-    Builder, UsbDevice,
+    Builder, Handler, UsbDevice,
     class::hid::{
         Config as HidConfig, HidBootProtocol, HidProtocolMode, HidReader, HidReaderWriter, HidSubclass,
         HidWriter, ReportId, RequestHandler, State,
@@ -43,6 +43,8 @@ static OUTBOX: Mutex<CriticalSectionRawMutex, RefCell<Outbox>> = Mutex::new(RefC
 static FILLED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// The computer's caps-lock light, when it changes.
 pub static CAPS_LOCK: Signal<CriticalSectionRawMutex, bool> = Signal::new();
+/// Whether a computer is on the cable, when it changes. A charger is not one.
+pub static CONNECTED: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 /// Wakes a sleeping computer.
 static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
@@ -63,6 +65,7 @@ pub fn start(
     static CONTROL: StaticCell<[u8; 64]> = StaticCell::new();
     static KEYBOARD: StaticCell<State<'static>> = StaticCell::new();
     static POINTER: StaticCell<State<'static>> = StaticCell::new();
+    static CABLE: StaticCell<Cable> = StaticCell::new();
 
     let driver = Driver::new(usbd, irqs, HardwareVbusDetect::new(irqs));
     let mut config = embassy_usb::Config::new(VENDOR, PRODUCT);
@@ -102,6 +105,7 @@ pub fn start(
             hid_boot_protocol: HidBootProtocol::None,
         },
     );
+    builder.handler(CABLE.init(Cable));
     let (reader, keyboard) = keyboard.split();
     spawner.spawn(device(builder.build())?);
     spawner.spawn(lights(reader)?);
@@ -161,6 +165,31 @@ fn with_outbox<R>(f: impl FnOnce(&mut Outbox) -> R) -> R {
 #[embassy_executor::task]
 async fn lights(reader: HidReader<'static, Driver, 1>) -> ! {
     reader.run(false, &mut Lights).await
+}
+
+/// Notices computers coming and going.
+struct Cable;
+
+impl Cable {
+    fn connected(connected: bool) {
+        // A key pressed for the last computer must not stay down on this one.
+        with_outbox(|outbox| *outbox = Outbox::new());
+        CONNECTED.signal(connected);
+    }
+}
+
+impl Handler for Cable {
+    fn enabled(&mut self, _enabled: bool) {
+        Self::connected(false);
+    }
+
+    fn reset(&mut self) {
+        Self::connected(false);
+    }
+
+    fn configured(&mut self, configured: bool) {
+        Self::connected(configured);
+    }
 }
 
 struct Lights;

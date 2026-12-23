@@ -105,6 +105,8 @@ pub struct Board {
     pub radio: Peri<'static, peripherals::RADIO>,
     /// The analogue converter.
     pub adc: Peri<'static, peripherals::SAADC>,
+    /// The controller of the chip's own flash.
+    pub flash: Peri<'static, peripherals::NVMC>,
     /// The watchdog.
     pub watchdog: Peri<'static, peripherals::WDT>,
 }
@@ -204,6 +206,7 @@ impl Board {
             usb: p.USBD,
             radio: p.RADIO,
             adc: p.SAADC,
+            flash: p.NVMC,
             watchdog: p.WDT,
         }
     }

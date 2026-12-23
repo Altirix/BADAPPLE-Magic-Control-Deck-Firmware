@@ -204,7 +204,7 @@ async fn check_touch_bar(tally: &mut Tally, port: LinkPort) {
                 report(tally, "Touch Bar", outcome);
             }
             Ok(Ok(FromTouchBar::SelfTestDone)) => return,
-            Ok(Ok(FromTouchBar::Hello { .. } | FromTouchBar::Key { .. })) => {}
+            Ok(Ok(FromTouchBar::Hello { .. } | FromTouchBar::Held(_) | FromTouchBar::Command(_))) => {}
             Ok(Err(error)) => warn!("  {}", error),
             Err(_) => return report(tally, "Touch Bar results", Outcome::Fail(Reason::Timeout)),
         }

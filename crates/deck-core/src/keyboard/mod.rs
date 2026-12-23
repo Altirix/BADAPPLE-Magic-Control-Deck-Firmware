@@ -8,8 +8,10 @@ pub mod hid;
 pub mod keymap;
 pub mod matrix;
 
+use serde::{Deserialize, Serialize};
+
 /// A key, named by its code on the HID keyboard page (`0x04` is A).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Key(pub u8);
 
