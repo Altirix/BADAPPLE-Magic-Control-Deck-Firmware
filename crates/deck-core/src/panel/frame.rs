@@ -32,6 +32,26 @@ const TRAIL: u8 = 0xFF;
 /// Whole words of [`TRAIL`]: the clock must run on after the data, for 60 ns and 52 bits.
 const TRAIL_WORDS: usize = 10;
 
+/// Works out the packets' checksums: CRC-16-CCITT, low bit first, from 0xFFFF.
+pub trait Checksum {
+    /// The checksum of some of the bytes that these words are in memory, low byte first.
+    fn checksum(&mut self, words: &[u32], bytes: Range<usize>) -> u16;
+}
+
+/// The checksum done by the processor.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Software;
+
+impl Checksum for Software {
+    fn checksum(&mut self, words: &[u32], bytes: Range<usize>) -> u16 {
+        let mut digest = CRC.digest();
+        for at in bytes {
+            digest.update(&[byte(words, at)]);
+        }
+        digest.finalize()
+    }
+}
+
 /// The picture.
 ///
 /// Pixels are placed as the person sees the bar: `x` from its left end and `y` from its top.
@@ -64,7 +84,6 @@ impl Frame {
                 self.put(at, byte);
             }
         }
-        self.seal(&(0..self.shape.length));
     }
 
     /// Pixels along the bar.
@@ -118,11 +137,11 @@ impl Frame {
 
     /// Finishes these lines, as [`Self::lines`] gives them, and makes the bit stream that sends them. `None` for
     /// lines the bar does not have.
-    pub fn burst(&mut self, lines: &Range<u16>) -> Option<Burst<'_>> {
+    pub fn burst(&mut self, lines: &Range<u16>, sums: &mut impl Checksum) -> Option<Burst<'_>> {
         if lines.is_empty() || lines.end > self.shape.length {
             return None;
         }
-        self.seal(lines);
+        self.seal(lines, sums);
         let (start, end) = (start_of(lines.start), start_of(lines.end));
 
         // Whole words go out straight from the frame. The bytes before the first one end the head, those after
@@ -152,15 +171,12 @@ impl Frame {
     }
 
     /// Writes the checksums of these lines.
-    fn seal(&mut self, lines: &Range<u16>) {
+    fn seal(&mut self, lines: &Range<u16>, sums: &mut impl Checksum) {
         for line in lines.clone() {
             let start = start_of(line);
-            let mut digest = CRC.digest();
-            for at in COVERED {
-                digest.update(&[self.byte(start.saturating_add(at))]);
-            }
-            let sum = digest.finalize().to_le_bytes();
-            for (at, byte) in (start.saturating_add(COVERED.end)..).zip(sum) {
+            let end = start.saturating_add(COVERED.end);
+            let sum = sums.checksum(&self.words, start.saturating_add(COVERED.start)..end);
+            for (at, byte) in (end..).zip(sum.to_le_bytes()) {
                 self.put(at, byte);
             }
         }
@@ -176,13 +192,7 @@ impl Frame {
     }
 
     fn byte(&self, at: usize) -> u8 {
-        let [a, b, c, d] = self.words.get(at / 4).copied().unwrap_or(0).to_le_bytes();
-        match at % 4 {
-            0 => a,
-            1 => b,
-            2 => c,
-            _ => d,
-        }
+        byte(&self.words, at)
     }
 
     fn put(&mut self, at: usize, value: u8) {
@@ -193,6 +203,16 @@ impl Frame {
             }
             *word = u32::from_le_bytes(bytes);
         }
+    }
+}
+
+fn byte(words: &[u32], at: usize) -> u8 {
+    let [a, b, c, d] = words.get(at / 4).copied().unwrap_or(0).to_le_bytes();
+    match at % 4 {
+        0 => a,
+        1 => b,
+        2 => c,
+        _ => d,
     }
 }
 

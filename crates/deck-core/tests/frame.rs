@@ -9,7 +9,7 @@
 use std::{iter, ops::Range};
 
 use deck_core::{
-    panel::{Burst, Frame, LINE_BYTES, MAX_LENGTH, Shape, WIDTH, packet},
+    panel::{Burst, Checksum, Frame, LINE_BYTES, MAX_LENGTH, Shape, Software, WIDTH, packet},
     selftest::Model,
 };
 use proptest::prelude::*;
@@ -60,7 +60,7 @@ fn a_new_frame_has_nothing_to_send() {
     let mut frame = Box::new(Frame::default());
     frame.set(0, 0, [1; 3]);
     assert_eq!((frame.length(), frame.get(0, 0), frame.lines(&(0..9))), (0, None, None));
-    assert!(frame.burst(&(0..1)).is_none());
+    assert!(frame.burst(&(0..1), &mut Software).is_none());
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn a_whole_frame_goes_out_line_by_line() {
     for (x, y) in (0..SHAPE.length).flat_map(|x| (0..WIDTH).map(move |y| (x, y))) {
         frame.set(x, y, colour(x, y));
     }
-    let lines = receive(&frame.burst(&(0..SHAPE.length)).expect("the bar has these lines"));
+    let lines = receive(&frame.burst(&(0..SHAPE.length), &mut Software).expect("the bar has these lines"));
     assert_eq!(lines.len(), 2_170);
     for (x, line) in (0..).zip(lines) {
         assert_eq!(frame.line(x).as_slice(), line);
@@ -86,7 +86,7 @@ fn the_shape_turns_the_picture() {
     frame.set(2, 1, [7, 8, 9]);
     assert_eq!((frame.get(2, 1), frame.get(3, 1)), (Some([7, 8, 9]), Some([0; 3])));
     assert_eq!(frame.lines(&(2..5)), Some(95..98));
-    let lines = receive(&frame.burst(&(97..98)).expect("the bar has this line"));
+    let lines = receive(&frame.burst(&(97..98), &mut Software).expect("the bar has this line"));
     assert_eq!(lines[0][LINE_BYTES + 1 - 6..LINE_BYTES + 1 - 3], [7, 8, 9]);
 }
 
@@ -99,9 +99,13 @@ fn nothing_outside_the_bar_is_touched() {
     }
     assert_eq!(frame.lines(&(90..500)), Some(90..100));
     assert_eq!(frame.lines(&(100..500)), None);
-    assert!(frame.burst(&(99..101)).is_none() && frame.burst(&(5..5)).is_none());
     assert!(
-        receive(&frame.burst(&(0..100)).expect("the whole bar")).iter().all(|l| l[1..] == [0; LINE_BYTES])
+        frame.burst(&(99..101), &mut Software).is_none() && frame.burst(&(5..5), &mut Software).is_none()
+    );
+    assert!(
+        receive(&frame.burst(&(0..100), &mut Software).expect("the whole bar"))
+            .iter()
+            .all(|l| l[1..] == [0; LINE_BYTES])
     );
 }
 
@@ -119,9 +123,15 @@ proptest! {
         let mut frame = frame(SHAPE);
         frame.set(part.start, 0, colour);
         frame.set(part.end - 1, WIDTH - 1, colour);
-        let lines = receive(&frame.burst(&part).expect("the bar has these lines"));
+        let lines = receive(&frame.burst(&part, &mut Software).expect("the bar has these lines"));
         prop_assert_eq!(lines.len(), part.len());
         prop_assert_eq!(&lines[0][1..4], &colour);
         prop_assert_eq!(&lines[lines.len() - 1][LINE_BYTES - 2..], &colour);
     }
+}
+
+#[test]
+fn the_checksum_is_the_one_mipi_wants() {
+    // The published check value: the sum of the digits 1 to 9. They start in the middle of a word.
+    assert_eq!(Software.checksum(&[0x3231_00FF, 0x3635_3433, 0xFF39_3837], 2..11), 0x6F91);
 }
