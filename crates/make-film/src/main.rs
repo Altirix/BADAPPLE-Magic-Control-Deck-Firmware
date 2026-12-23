@@ -11,15 +11,16 @@ use std::{
     process::{Command, ExitCode, Stdio},
 };
 
-use deck_core::film::{Film, HEIGHT, PLACE, Player, ROOM, WIDTH};
+use deck_core::{
+    film::{Film, HEIGHT, PLACE, Player, ROOM, WIDTH},
+    update::RP2354A,
+};
 use make_film::{Packer, picture};
 
 const USAGE: &str = "usage: cargo make-film VIDEO [PICTURES PER SECOND]";
 /// Pictures per second, unless the command names another number.
-const RATE: &str = "15";
+const RATE: &str = "30";
 const TARGET: &str = "target/film.bin";
-/// Where the processor sees the flash.
-const FLASH: u32 = 0x1000_0000;
 
 fn main() -> ExitCode {
     match run() {
@@ -51,7 +52,8 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     // Play it as the bar will.
     let opened = Film::open(&film).map_err(|_| "the film can't be opened: this is a fault in make-film")?;
-    let mut player = Player::new(opened);
+    let mut player = Player::new();
+    player.load(Some(opened));
     if pictures.iter().any(|picture| player.next_picture() != picture) {
         return Err("the film plays back wrong: this is a fault in make-film".into());
     }
@@ -76,7 +78,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     println!("Load it with the debug probe on the Touch Bar's controller:\n");
     println!(
         "probe-rs download --chip RP235x --binary-format bin --base-address {:#x} {TARGET}",
-        FLASH.saturating_add(PLACE)
+        RP2354A.base.saturating_add(PLACE)
     );
     Ok(())
 }

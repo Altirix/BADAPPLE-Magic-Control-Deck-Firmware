@@ -294,6 +294,8 @@ pub(super) enum Note {
     TimeUp,
     LowBattery,
     PluggedIn,
+    /// A secret screen was asked for, and its film is not in the flash.
+    NoFilm,
 }
 
 /// What decides how the bar looks.
@@ -570,6 +572,9 @@ fn note(row: &mut Row, shown: &Shown<'_>) -> bool {
         (Some(Note::LowBattery), _) => {
             let text = format_args!("Battery at {}. Plug in any of the four ports", Percent(percent));
             Item { role: Role::Dismiss, ..Item::note(Icon::Battery, text).alarming(true) }
+        }
+        (Some(Note::NoFilm), _) => {
+            Item::new(Role::Nothing, None, "No film loaded yet. The firmware's readme says how")
         }
         (Some(Note::PluggedIn), Some(battery)) => plugged_in(&battery),
         (Some(Note::PluggedIn), None) | (None, _) => return false,

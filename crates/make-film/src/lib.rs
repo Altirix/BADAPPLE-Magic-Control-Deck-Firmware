@@ -1,8 +1,6 @@
 //! Packs pictures into the film that `deck_core::film` plays.
 
-use std::convert::Infallible;
-
-use deck_core::film::{CRC, HEADER, LOW_RANGE, MAGIC, Model, Picture, learn, split, walk};
+use deck_core::film::{CRC, HEADER, HEIGHT, LOW_RANGE, MAGIC, Model, Picture, WIDTH, learn, split, walk};
 
 /// Packs pictures one by one.
 #[derive(Debug)]
@@ -44,24 +42,23 @@ impl Packer {
     pub fn add(&mut self, picture: &Picture) {
         let mut model = std::mem::take(&mut self.model);
         let last = self.last;
-        let Ok(added) = walk(&mut model, &last, |chance, x, y| {
-            let is_white = picture.is_white(x, y);
-            let black = split(self.range, *chance);
-            if is_white {
-                self.low = self.low.saturating_add(u64::from(black));
-                self.range = self.range.saturating_sub(black);
+        self.last = walk(&mut model, &last, |chance, layer, x, y| {
+            let is_set = picture.grey(x, y) >> layer & 1 == 1;
+            let zero = split(self.range, *chance);
+            if is_set {
+                self.low = self.low.saturating_add(u64::from(zero));
+                self.range = self.range.saturating_sub(zero);
             } else {
-                self.range = black;
+                self.range = zero;
             }
-            learn(chance, is_white);
+            learn(chance, is_set);
             while self.range < LOW_RANGE {
                 self.range <<= 8;
                 self.shift();
             }
-            Ok::<_, Infallible>(is_white)
+            is_set
         });
         self.model = model;
-        self.last = added;
         self.pictures = self.pictures.saturating_add(1);
     }
 
@@ -103,10 +100,13 @@ impl Packer {
 
 /// A picture from its pixels' brightness, row by row.
 #[must_use]
-pub fn picture(grey: &[u8]) -> Picture {
+pub fn picture(brightness: &[u8]) -> Picture {
     let mut picture = Picture::BLACK;
-    for (row, pixels) in picture.0.iter_mut().zip(grey.chunks(usize::from(deck_core::film::WIDTH))) {
-        *row = pixels.iter().rev().fold(0, |row, pixel| row << 1 | u128::from(*pixel >> 7));
+    for (y, row) in (0..HEIGHT).zip(brightness.chunks(usize::from(WIDTH))) {
+        for (x, brightness) in (0..WIDTH).zip(row) {
+            // The middles of the four greys are 0, 85, 170 and 255.
+            picture.set(x, y, (brightness / 2).saturating_add(21) / 43);
+        }
     }
     picture
 }

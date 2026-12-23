@@ -5,7 +5,7 @@
 
 use super::{
     Key, KeySet,
-    keymap::{Action, Layer, Options, Output, action},
+    keymap::{Action, Command, Layer, Options, Output, action, secret},
 };
 
 /// Longest press of caps lock that still counts as caps lock, in milliseconds.
@@ -21,6 +21,8 @@ pub struct Layers {
     held: KeySet,
     /// The layer each held key was pressed on, by key code.
     pressed_on: [Layer; CODES],
+    /// The keys held that were pressed for a secret screen. The computer hears nothing of them.
+    secret: KeySet,
     active: Layer,
     numbers: bool,
     /// Caps lock is held and nothing else was pressed since. Letting go by this time makes it a tap.
@@ -42,6 +44,7 @@ impl Layers {
         Self {
             held: KeySet::EMPTY,
             pressed_on: [Layer::Base; CODES],
+            secret: KeySet::EMPTY,
             active: Layer::Base,
             numbers: false,
             tap_by: None,
@@ -79,10 +82,15 @@ impl Layers {
         }
         self.active = self.choose(options);
 
+        let shift = held.contains(Key::LEFT_SHIFT) || held.contains(Key::RIGHT_SHIFT);
+        self.secret = self.secret.iter().filter(|key| held.contains(*key)).collect();
         for key in held.iter().filter(|key| !before.contains(*key) && Some(*key) != layer_key) {
             self.tap_by = None;
             if let Some(layer) = self.pressed_on.get_mut(usize::from(key.0)) {
                 *layer = self.active;
+            }
+            if self.active == Layer::Fn && shift && secret(key).is_some() {
+                self.secret.insert(key);
             }
             if action(self.active, key, options) == Action::ToggleNumbers {
                 self.numbers = !self.numbers;
@@ -124,6 +132,10 @@ impl Layers {
     fn output(&self, layer_key: Option<Key>, options: Options) -> Output {
         let mut output = Output::default();
         for key in self.held.iter().filter(|key| Some(*key) != layer_key) {
+            if self.secret.contains(key) {
+                output.command = secret(key).map(Command::Secret);
+                continue;
+            }
             let layer = self.pressed_on.get(usize::from(key.0)).copied().unwrap_or_default();
             match action(layer, key, options) {
                 Action::Key(key) => output.keys.insert(key),

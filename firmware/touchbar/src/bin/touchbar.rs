@@ -4,7 +4,7 @@
 #![no_main]
 
 use deck_core::{
-    bar::{Action, Bar, Light, state::State},
+    bar::{Action, Bar, Light, Reel, state::State},
     keyboard::keymap::Command,
     link::{FromTouchBar, Link, PROTOCOL, ToTouchBar},
     panel::Shape,
@@ -21,15 +21,19 @@ use fw_touchbar::{
     board,
     checks::{self, Results},
     display::Display,
+    film,
     touch::{Error, Touch},
     update::Updates,
 };
 use panic_probe as _;
+use static_cell::ConstStaticCell;
 
 type ToCore = Link<BufferedUart, FromTouchBar, ToTouchBar>;
 
 /// How often the bar is looked at when nothing else happens: for its clocks, and for the pauses between presses.
 const TICK: Duration = Duration::from_millis(10);
+/// The same while a film plays: drawing it takes most of the time there is.
+const FILM_TICK: Duration = Duration::from_millis(1);
 /// The pause before the touch panel gets another chance.
 const TOUCH_RETRY: Duration = Duration::from_secs(5);
 /// How long the touch panel waits to hear which model it is on, so that it does not start with the wrong firmware.
@@ -39,6 +43,9 @@ const MODEL_WAIT: Duration = Duration::from_secs(3);
 static CONTACTS: Channel<ThreadModeRawMutex, Contact, 32> = Channel::new();
 /// The model, when the core has said which it is or has changed its mind.
 static MODEL: Signal<ThreadModeRawMutex, Model> = Signal::new();
+
+/// The film, and its last pictures.
+static REEL: ConstStaticCell<Reel<'static>> = ConstStaticCell::new(Reel::new());
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
@@ -60,10 +67,16 @@ async fn main(spawner: Spawner) {
         defmt::error!("no room for the touch task");
     }
 
+    let reel = REEL.take();
+    let film = film::find().ok();
+    defmt::info!("film: {} pictures", film.map_or(0, |film| film.pictures()));
+    reel.load(film);
+
     let mut program = Program {
         link: ToCore::new(board.link),
         display,
         bar: Bar::new(Shape::of(model).length),
+        reel,
         light: None,
         model: None,
         brightness: State::START.brightness,
@@ -126,6 +139,7 @@ struct Program {
     link: ToCore,
     display: Display,
     bar: Bar,
+    reel: &'static mut Reel<'static>,
     /// What the display was last told.
     light: Option<Light>,
     /// What the core said. Until then the bar is the longer one.
@@ -142,8 +156,9 @@ impl Program {
     /// Waits for something to happen and brings the bar up to date.
     async fn step(&mut self) -> Result<(), uart::Error> {
         self.updates.tick().await;
+        let tick = if self.bar.secret(now()).is_some() { FILM_TICK } else { TICK };
         // Both can be cancelled without losing anything.
-        match select3(self.link.receive(), CONTACTS.receive(), Timer::after(TICK)).await {
+        match select3(self.link.receive(), CONTACTS.receive(), Timer::after(tick)).await {
             Either3::First(message) => self.message(message?).await?,
             Either3::Second(contact) => self.bar.touch(contact, now()),
             Either3::Third(()) => {}
@@ -170,7 +185,7 @@ impl Program {
     /// Shows what changed.
     async fn show(&mut self) {
         // Also in the dark: drawing keeps the bar's clocks going, and one that runs out turns the light on.
-        if let Some(changed) = self.bar.draw(self.display.frame(), now()) {
+        if let Some(changed) = self.bar.draw_with(self.reel, self.display.frame(), now()) {
             self.display.update(changed).await;
         }
         let light = self.bar.light(now());

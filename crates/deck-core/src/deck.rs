@@ -13,7 +13,7 @@ use crate::{
     keyboard::{
         Key, KeySet,
         hid::{KeyboardReport, PointerReport},
-        keymap::{Command, Output},
+        keymap::{Command, Output, Secret},
         layers::Layers,
     },
     link::{DeckState, Press, ToTouchBar},
@@ -224,6 +224,8 @@ pub struct Deck {
     /// When the Touch Bar last heard that the deck is in use.
     in_use: Option<u64>,
     updating: Option<u8>,
+    /// The Touch Bar's secret screen that is on.
+    secret: Option<Secret>,
     pairing: Option<Pairing>,
     passkey: u32,
     /// The keys held when a passkey was last typed on.
@@ -255,6 +257,7 @@ impl Deck {
             caps_light: false,
             in_use: None,
             updating: None,
+            secret: None,
             pairing: None,
             passkey: 0,
             typed_on: KeySet::EMPTY,
@@ -364,7 +367,8 @@ impl Deck {
                         | Command::BarBrightness(_)
                         | Command::Use(_)
                         | Command::UseBest
-                        | Command::Pair(_) => None,
+                        | Command::Pair(_)
+                        | Command::Secret(_) => None,
                     };
                     self.command(
                         if let Command::Use(host) = command { Command::Pair(host) } else { command },
@@ -501,6 +505,9 @@ impl Deck {
                 self.choose_host(out);
             }
             Command::Pair(host) => out(Effect::Pair(host)),
+            Command::Secret(secret) => {
+                self.secret = if self.secret == Some(secret) { None } else { Some(secret) };
+            }
             Command::UseBest => {
                 self.settings.preferred_host = None;
                 self.choose_host(out);
@@ -609,6 +616,7 @@ impl Deck {
             connected: self.connected,
             pairing: self.pairing,
             updating: self.updating,
+            secret: self.secret,
         };
         if self.shown != Some(state) {
             self.shown = Some(state);
