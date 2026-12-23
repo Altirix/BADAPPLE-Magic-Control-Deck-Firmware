@@ -9,7 +9,11 @@ use std::{collections::VecDeque, convert::Infallible};
 
 use deck_core::{
     deck::{Battery, Charge, Host, Hosts},
-    keyboard::{Key, hid::MediaKey, keymap::Command},
+    keyboard::{
+        Key,
+        hid::MediaKey,
+        keymap::{Command, Layer},
+    },
     link::{
         DeckState, FromTouchBar, Link, MAX_FRAME, PROTOCOL, Press, Receiver, ToTouchBar, TouchBarCheck,
         encode,
@@ -24,6 +28,7 @@ use proptest::prelude::*;
 /// The numbers that take the most bytes.
 const FULLEST: DeckState = DeckState {
     model: Model::A2141,
+    layer: Layer::Numbers,
     media_row: true,
     caps_lock: true,
     modifiers: 255,
