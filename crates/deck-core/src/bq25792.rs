@@ -15,11 +15,14 @@ mod reg {
     pub(super) const INPUT_VOLTAGE: u8 = 0x05;
     pub(super) const INPUT_CURRENT: u8 = 0x06;
     pub(super) const RECHARGE: u8 = 0x0A;
+    pub(super) const TIMERS: u8 = 0x0E;
     pub(super) const CONTROL_0: u8 = 0x0F;
     pub(super) const CONTROL_1: u8 = 0x10;
     pub(super) const CONTROL_2: u8 = 0x11;
+    pub(super) const CONTROL_5: u8 = 0x14;
     pub(super) const STATUS_0: u8 = 0x1B;
     pub(super) const STATUS_1: u8 = 0x1C;
+    pub(super) const STATUS_3: u8 = 0x1E;
     pub(super) const FAULT_0: u8 = 0x20;
     pub(super) const FAULT_1: u8 = 0x21;
     pub(super) const ADC_CONTROL: u8 = 0x2E;
@@ -35,6 +38,8 @@ const WD_RST: u8 = 1 << 3;
 const WATCHDOG_MASK: u8 = 0b111;
 const FORCE_INDET: u8 = 1 << 7;
 const AUTO_INDET: u8 = 1 << 6;
+const CHARGE_TIMER_MASK: u8 = 0b110;
+const EN_IBAT: u8 = 1 << 5;
 const ADC_EN: u8 = 1 << 7;
 /// One conversion of every channel at 12 bits, then the converter turns itself off.
 const ADC_ONE_SHOT: u8 = ADC_EN | (1 << 6) | (0b11 << 4);
@@ -126,6 +131,7 @@ pub enum ChargeState {
 /// The status and fault registers, decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[expect(clippy::struct_excessive_bools, reason = "each is a bit of its own in the charger")]
 pub struct Status {
     /// A source is present on `VCHG_IN`.
     pub vbus_present: bool,
@@ -135,6 +141,8 @@ pub struct Status {
     pub watchdog_expired: bool,
     /// The charge cycle.
     pub charge: ChargeState,
+    /// A charge safety timer ran out: the pack should have been full long ago.
+    pub timer_expired: bool,
     /// `FAULT_Status_0` without `IBAT_REG_STAT`, which is no fault.
     pub faults_0: u8,
     /// `FAULT_Status_1`.
@@ -146,6 +154,43 @@ impl Status {
     #[must_use]
     pub const fn has_fault(self) -> bool {
         self.faults_0 != 0 || self.faults_1 != 0
+    }
+
+    /// Whether a fault should stop charging until it is gone.
+    ///
+    /// Battery over-voltage is left out: the charger pauses by itself, and a full Apple pack causes it until the
+    /// charge voltage is written.
+    #[must_use]
+    pub const fn stops_charging(self) -> bool {
+        self.faults_0 & !VBAT_OVP != 0 || self.faults_1 != 0
+    }
+}
+
+/// The bit of `FAULT_Status_0` for battery over-voltage.
+const VBAT_OVP: u8 = 1 << 5;
+
+/// How long a charge may take before the charger gives up. It counts at half speed while the input is the limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ChargeTimer {
+    /// 5 h.
+    Hours5,
+    /// 8 h.
+    Hours8,
+    /// 12 h, the power-on default.
+    Hours12,
+    /// 24 h.
+    Hours24,
+}
+
+impl ChargeTimer {
+    const fn bits(self) -> u8 {
+        match self {
+            Self::Hours5 => 0,
+            Self::Hours8 => 1 << 1,
+            Self::Hours12 => 2 << 1,
+            Self::Hours24 => 3 << 1,
+        }
     }
 }
 
@@ -227,6 +272,7 @@ impl<I: I2c> Bq25792<I> {
     pub async fn status(&mut self) -> Result<Status, Error<I::Error>> {
         let status_0 = self.read(reg::STATUS_0).await?;
         let status_1 = self.read(reg::STATUS_1).await?;
+        let status_3 = self.read(reg::STATUS_3).await?;
         let faults_0 = self.read(reg::FAULT_0).await? & 0x7F;
         let faults_1 = self.read(reg::FAULT_1).await?;
         Ok(Status {
@@ -240,17 +286,20 @@ impl<I: I2c> Bq25792<I> {
                 7 => ChargeState::Done,
                 _ => ChargeState::Reserved,
             },
+            timer_expired: status_3 & 0b1110 != 0,
             faults_0,
             faults_1,
         })
     }
 
     /// Runs one ADC conversion and reads the results. The converter is off again afterwards: left on, it draws
-    /// 540 µA from the battery instead of 17 µA.
+    /// 540 µA from the battery instead of 17 µA. The same goes for the discharge current's sensing, which is off by
+    /// default: without it the current out of the battery reads zero.
     ///
     /// # Errors
     /// [`Error::AdcTimeout`] when the conversion does not finish within 300 ms.
     pub async fn measure(&mut self, delay: &mut impl DelayNs) -> Result<Measurements, Error<I::Error>> {
+        self.update(reg::CONTROL_5, 0, EN_IBAT).await?;
         self.write(reg::ADC_CONTROL, ADC_ONE_SHOT).await?;
         let mut done = false;
         for _ in 0..ADC_POLLS {
@@ -264,12 +313,14 @@ impl<I: I2c> Bq25792<I> {
             self.write(reg::ADC_CONTROL, 0).await?;
             return Err(Error::AdcTimeout);
         }
-        Ok(Measurements {
+        let measurements = Measurements {
             vbus_mv: self.read_word(reg::VBUS_ADC).await?,
             vbat_mv: self.read_word(reg::VBAT_ADC).await?,
             vsys_mv: self.read_word(reg::VSYS_ADC).await?,
             ibat_ma: self.read_word(reg::IBAT_ADC).await?.cast_signed(),
-        })
+        };
+        self.update(reg::CONTROL_5, EN_IBAT, 0).await?;
+        Ok(measurements)
     }
 
     /// Sets the charge voltage.
@@ -294,6 +345,14 @@ impl<I: I2c> Bq25792<I> {
             return Err(Error::OutOfRange);
         }
         self.write_word(reg::CHARGE_CURRENT, ma / 10).await
+    }
+
+    /// Sets how long a charge may take.
+    ///
+    /// # Errors
+    /// When the bus fails.
+    pub async fn set_charge_timer(&mut self, timer: ChargeTimer) -> Result<(), Error<I::Error>> {
+        self.update(reg::TIMERS, CHARGE_TIMER_MASK, timer.bits()).await
     }
 
     /// Sets the input voltage at which the charger backs off (VINDPM), 4.6 to 20 V.

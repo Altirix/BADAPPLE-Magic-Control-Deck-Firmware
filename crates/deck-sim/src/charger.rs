@@ -30,7 +30,10 @@ impl Charger {
         chip.set(0x0A, (cells.saturating_sub(1) << 6) | 0x23);
         chip.set(0x0F, 0xA2);
         chip.set(0x10, 0x05);
+        chip.set(0x0E, 0x3D);
         chip.set(0x11, 0x40);
+        chip.set(0x14, 0x16);
+        chip.set_word(0x03, if cells < 3 { 200 } else { 100 });
         chip.set(0x1B, if vbus_mv > 3_600 { 0b1001 } else { 0 });
         chip.set(0x48, 0b0000_1000);
         chip.set_word(0x35, vbus_mv);
@@ -73,6 +76,8 @@ impl Charger {
         match register {
             0x00 => panic!("wrote the minimum system voltage"),
             0x0A => assert_eq!(value >> 6, self.get(0x0A) >> 6, "wrote the cell count"),
+            // Only the discharge current's sensing may change: the rest is the input clamp and the ship FET.
+            0x14 => assert_eq!(value & !0x20, 0x16, "changed the input clamp or the ship transistor"),
             0x16 => assert_eq!(value & 0b1110, 0, "turned on an input pull-down"),
             0x1B..=0x27 | 0x31..=0x46 | 0x48 => panic!("wrote read-only register {register:#04x}"),
             0x2E if value & 0x80 != 0 => self.polls_left = self.adc_polls,
@@ -92,8 +97,12 @@ impl Registers for Charger {
                 self.polls_left = self.polls_left.saturating_sub(1);
             }
         }
-        for (address, byte) in (register..).zip(buffer) {
+        for (address, byte) in (register..).zip(buffer.iter_mut()) {
             *byte = self.get(address);
+        }
+        // Without its sensing on, a current out of the battery reads zero.
+        if register == 0x33 && self.get(0x14) & 0x20 == 0 && self.get(0x33) & 0x80 != 0 {
+            buffer.fill(0);
         }
     }
 
