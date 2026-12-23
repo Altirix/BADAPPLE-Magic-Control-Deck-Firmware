@@ -25,6 +25,8 @@ One image serves every build: it works out the model (A1990 or A2141) and the ba
 - Clocks and timings: `firmware/core/src/settings.rs`.
 - What the deck does: `crates/deck-core/src/deck.rs`. Everything that happens goes in there as an `Input`, and
   everything to be done comes out as an `Effect`. `firmware/core/src/app.rs` carries both to and from the tasks.
+- What the Touch Bar shows: `crates/deck-core/src/bar/screens.rs`. `cargo run -p deck-core --example bar` draws every
+  screen into `target/bar.bmp`. New icons go into `tools/make_bar_art.py`.
 - The A2141's keys: `A2141_LAYOUT` in `crates/deck-core/src/keyboard/matrix.rs`. It is empty, so an A2141 types
   nothing yet. `deck-selftest` prints the place of every key pressed.
 

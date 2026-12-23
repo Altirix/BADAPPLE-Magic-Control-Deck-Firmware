@@ -58,3 +58,9 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## Inter
+
+The Touch Bar's letters (`crates/deck-core/src/bar/art.bin`) are drawn from the font
+[Inter](https://github.com/rsms/inter), Copyright 2016 The Inter Project Authors, under the SIL Open Font License 1.1.
+Its text is in `crates/deck-core/src/bar/OFL.txt`.
