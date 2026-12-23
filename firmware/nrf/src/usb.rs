@@ -3,7 +3,7 @@
 use core::cell::RefCell;
 
 use deck_core::{
-    keyboard::hid::{KEYBOARD_DESCRIPTOR, MediaKey, POINTER_AND_MEDIA_DESCRIPTOR},
+    keyboard::hid::{KEYBOARD_DESCRIPTOR, MediaKey, POINTER_AND_MEDIA_DESCRIPTOR, POINTER_ID, PointerReport},
     outbox::{Outbox, Report},
 };
 use embassy_executor::{SpawnError, Spawner};
@@ -65,6 +65,7 @@ pub fn start(
     static CONTROL: StaticCell<[u8; 64]> = StaticCell::new();
     static KEYBOARD: StaticCell<State<'static>> = StaticCell::new();
     static POINTER: StaticCell<State<'static>> = StaticCell::new();
+    static WHEEL: StaticCell<Wheel> = StaticCell::new();
     static CABLE: StaticCell<Cable> = StaticCell::new();
 
     let driver = Driver::new(usbd, irqs, HardwareVbusDetect::new(irqs));
@@ -93,14 +94,14 @@ pub fn start(
             hid_boot_protocol: HidBootProtocol::Keyboard,
         },
     );
-    let pointer = HidWriter::<_, 8>::new(
+    let pointer = HidWriter::<_, { PointerReport::LENGTH }>::new(
         &mut builder,
         POINTER.init(State::new()),
         HidConfig {
             report_descriptor: POINTER_AND_MEDIA_DESCRIPTOR,
-            request_handler: None,
+            request_handler: Some(WHEEL.init(Wheel)),
             poll_ms: 1,
-            max_packet_size: 8,
+            max_packet_size: 16,
             hid_subclass: HidSubclass::No,
             hid_boot_protocol: HidBootProtocol::None,
         },
@@ -129,7 +130,7 @@ async fn device(mut device: UsbDevice<'static, Driver>) -> ! {
 #[embassy_executor::task]
 async fn writer(
     mut keyboard: HidWriter<'static, Driver, 8>,
-    mut pointer: HidWriter<'static, Driver, 8>,
+    mut pointer: HidWriter<'static, Driver, { PointerReport::LENGTH }>,
 ) -> ! {
     loop {
         FILLED.wait().await;
@@ -189,6 +190,29 @@ impl Handler for Cable {
 
     fn configured(&mut self, configured: bool) {
         Self::connected(configured);
+    }
+}
+
+/// Lets the computer ask for the wheel in parts of a notch.
+struct Wheel;
+
+/// Both wheels' switches in the pointer's feature report.
+const FINE_WHEELS: u8 = 0b0101;
+
+impl RequestHandler for Wheel {
+    fn get_report(&mut self, id: ReportId, buffer: &mut [u8]) -> Option<usize> {
+        let (ReportId::Feature(POINTER_ID), [id, switches, ..]) = (id, buffer) else { return None };
+        *id = POINTER_ID;
+        *switches = if with_outbox(|outbox| outbox.has_fine_wheel()) { FINE_WHEELS } else { 0 };
+        Some(2)
+    }
+
+    fn set_report(&mut self, id: ReportId, data: &[u8]) -> OutResponse {
+        let (ReportId::Feature(POINTER_ID), [POINTER_ID, switches]) = (id, data) else {
+            return OutResponse::Rejected;
+        };
+        with_outbox(|outbox| outbox.set_fine_wheel(switches & FINE_WHEELS != 0));
+        OutResponse::Accepted
     }
 }
 

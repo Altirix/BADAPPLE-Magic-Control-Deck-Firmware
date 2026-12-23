@@ -39,8 +39,8 @@ fn the_last_value_counts_and_pages_wear_evenly() {
 fn every_setting_survives() {
     let mut value = Settings { preferred_host: Some(Host::Dongle), touch_bar_brightness: 1, ..light(2) };
     value.keyboard.media_first = true;
-    value.pointer.units_per_count = i32::MIN;
-    value.pointer.units_per_notch = i32::MAX;
+    value.haptics.strength = u8::MAX;
+    value.haptics.softness = u8::MAX;
     let mut flash = Flash::new();
     store(&mut flash).save(&value).unwrap();
     assert_eq!(store(&mut flash).load(), Ok(Some(value)));

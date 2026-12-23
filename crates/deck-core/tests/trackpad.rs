@@ -7,9 +7,9 @@
 )]
 
 use deck_core::{
-    applespi::{Command, Decoder, Error, Event, Finger, PACKET, ParseError, Touches, Trackpad, encode},
-    keyboard::{Key, KeySet, hid::PointerReport},
-    pointer::{Pointer, Speed},
+    applespi::{Command, Decoder, Error, Event, Finger, PACKET, ParseError, Trackpad, encode},
+    keyboard::{Key, KeySet},
+    trackpad::haptics::Pulse,
 };
 use deck_sim::{Clock, SelectPin, TrackpadChip};
 use embassy_futures::block_on;
@@ -186,65 +186,48 @@ proptest! {
             drop(decoder.packet(&packet.try_into().unwrap()));
         }
     }
-
-    #[test]
-    fn no_movement_is_lost_to_rounding(steps in proptest::collection::vec(-50_i16..50, 1..100)) {
-        let mut pointer = Pointer::new(Speed { units_per_count: 8, ..Speed::default() });
-        pointer.update(&touches(false, &[(0, 0)]));
-        let (mut x, mut moved) = (0_i16, 0_i32);
-        for step in steps {
-            x += step;
-            moved += pointer.update(&touches(false, &[(x, 0)])).map_or(0, |report| i32::from(report.x));
-        }
-        prop_assert!((moved * 8 - i32::from(x)).abs() < 8);
-    }
-}
-
-fn touches(clicked: bool, fingers: &[(i16, i16)]) -> Touches {
-    let fingers = fingers.iter().map(|(x, y)| Finger { x: *x, y: *y, size: 1, pressure: 1 }).collect();
-    Touches { clicked, fingers }
 }
 
 #[test]
-fn one_finger_moves() {
-    let mut pointer = Pointer::new(Speed::default());
-    assert_eq!(pointer.update(&touches(false, &[(100, 100)])), None, "landing is no movement");
-    let report = pointer.update(&touches(false, &[(180, 140)])).unwrap();
-    assert_eq!((report.x, report.y), (10, -5));
-    assert_eq!(pointer.update(&touches(false, &[])), None, "neither is lifting");
+fn clicks_go_to_the_actuator() {
+    assert_eq!(
+        encode(Command::FindActuator, 0)[..16],
+        [0x40, 0xD0, 0, 0, 0, 0, 10, 0, 0x20, 0x10, 3, 0, 0, 2, 0, 0]
+    );
+    assert_eq!(
+        encode(Command::TakeActuator, 0)[..18],
+        [0x40, 3, 0, 0, 0, 0, 12, 0, 0x52, 0x21, 0, 0, 2, 0, 2, 0, 0x21, 1]
+    );
+    let tick = encode(Command::Play(Pulse { strength: 150, softness: 32, full: false }), 0);
+    assert_eq!(tick[..20], [0x40, 3, 0, 0, 0, 0, 14, 0, 0x51, 0x53, 0, 0, 4, 0, 4, 0, 0x53, 1, 150, 32]);
+    let click = encode(Command::Play(Pulse { strength: 150, softness: 32, full: true }), 0);
+    assert_eq!((click[6], click[12], click[19], click[20], click[34]), (29, 19, 32, 0x03, 0x1E));
+}
+
+/// A packet that answers a command. `status` is in the message's third byte.
+fn answer(device: u8, kind: u16, status: u8, body: &[u8]) -> Event {
+    let mut packet = TrackpadChip::packets(WRITE, device, kind, body).remove(0);
+    let end = 16 + body.len();
+    packet[10] = status;
+    let crc = crc::Crc::<u16>::new(&crc::CRC_16_ARC);
+    let message = crc.checksum(&packet[8..end]).to_le_bytes();
+    packet[end..end + 2].copy_from_slice(&message);
+    let whole = crc.checksum(&packet[..254]).to_le_bytes();
+    packet[254..].copy_from_slice(&whole);
+    Decoder::new().packet(&packet.try_into().unwrap()).unwrap()
 }
 
 #[test]
-fn two_fingers_scroll() {
-    let mut pointer = Pointer::new(Speed::default());
-    pointer.update(&touches(false, &[(0, 0), (1_000, 0)]));
-    let report = pointer.update(&touches(false, &[(800, 800), (1_800, 800)])).unwrap();
-    assert_eq!(report, PointerReport { wheel: -2, pan: -2, ..PointerReport::default() });
-    let mut wheel = Pointer::new(Speed { wheel_direction: true, ..Speed::default() });
-    wheel.update(&touches(false, &[(0, 0), (1_000, 0)]));
-    assert_eq!(wheel.update(&touches(false, &[(0, 400), (1_000, 400)])).unwrap().wheel, 1);
+fn only_a_known_actuator_is_used() {
+    let descriptor =
+        [0x06, 0x00, 0xFF, 0x09, 0x0D, 0xA1, 0x01, 0x85, 0x3F, 0x81, 0x02, 0x85, 0x53, 0x91, 0x02];
+    assert_eq!(answer(0xD0, 0x1020, 3, &descriptor), Event::Actuator(true));
+    assert_eq!(answer(0xD0, 0x1020, 3, &descriptor[..9]), Event::Actuator(false));
+    assert_eq!(answer(0xD0, 0x1020, 3, &[]), Event::Actuator(false));
 }
 
 #[test]
-fn a_click_counts_the_fingers_and_holds() {
-    for (fingers, button) in [(1, 1), (2, 2), (3, 4)] {
-        let mut pointer = Pointer::new(Speed::default());
-        let down = vec![(0, 0); fingers];
-        pointer.update(&touches(false, &down));
-        assert_eq!(pointer.update(&touches(true, &down)).unwrap().buttons, button);
-        // Lifting one finger while dragging does not change the button.
-        assert_eq!(pointer.update(&touches(true, &[(0, 0)])).map_or(button, |report| report.buttons), button);
-        assert_eq!(pointer.update(&touches(false, &[(0, 0)])).unwrap().buttons, 0);
-    }
-}
-
-#[test]
-fn wild_jumps_are_clamped() {
-    let mut pointer = Pointer::new(Speed { units_per_count: 1, units_per_notch: 1, wheel_direction: true });
-    pointer.update(&touches(false, &[(i16::MIN, i16::MIN)]));
-    let report = pointer.update(&touches(false, &[(i16::MAX, i16::MAX)])).unwrap();
-    assert_eq!((report.x, report.y), (32_767, -32_767));
-    let mut stuck = Pointer::new(Speed { units_per_count: 0, ..Speed::default() });
-    stuck.update(&touches(false, &[(0, 0)]));
-    assert_eq!(stuck.update(&touches(false, &[(500, 0)])), None, "a zero setting does not divide");
+fn a_refused_click_is_noticed() {
+    assert_eq!(answer(3, 0x5351, 0x02, &[]), Event::NotPlayed);
+    assert_eq!(answer(3, 0x5351, 0x00, &[]), Event::Done);
 }

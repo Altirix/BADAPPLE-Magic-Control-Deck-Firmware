@@ -271,7 +271,7 @@ fn reports_have_the_bytes_hid_expects() {
     let report = KeyboardReport::new(&held(&[Key::LEFT_SHIFT, Key::RIGHT_GUI, A]));
     assert_eq!(report.to_bytes(), [0x82, 0, 4, 0, 0, 0, 0, 0]);
     let pointer = PointerReport { buttons: 1, x: 300, y: -2, wheel: -1, pan: 2 };
-    assert_eq!(pointer.to_bytes(), [1, 1, 0x2C, 0x01, 0xFE, 0xFF, 0xFF, 2]);
+    assert_eq!(pointer.to_bytes(), [1, 1, 0x2C, 0x01, 0xFE, 0xFF, 0xFF, 0xFF, 2, 0]);
     assert_eq!(MediaKey::report(Some(MediaKey::VolumeUp)), [2, 0xE9, 0]);
     assert_eq!(MediaKey::report(None), [2, 0, 0]);
     assert!(KeySet::EMPTY.is_empty() && !held(&[A]).is_empty());
@@ -304,7 +304,7 @@ fn input_bits(descriptor: &[u8]) -> (std::collections::BTreeMap<u32, u32>, i32) 
 fn descriptors_match_the_reports() {
     assert_eq!(input_bits(KEYBOARD_DESCRIPTOR), ([(0, 8 * 8)].into(), 0));
     // One byte less than each report: the id is not in the descriptor's count.
-    assert_eq!(input_bits(POINTER_AND_MEDIA_DESCRIPTOR), ([(1, 7 * 8), (2, 2 * 8)].into(), 0));
+    assert_eq!(input_bits(POINTER_AND_MEDIA_DESCRIPTOR), ([(1, 9 * 8), (2, 2 * 8)].into(), 0));
 }
 
 /// Layers with a clock that moves 10 ms with every change of the keys.

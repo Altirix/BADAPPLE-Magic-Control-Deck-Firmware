@@ -20,6 +20,8 @@ One image serves every build: it works out the model (A1990 or A2141) and the ba
 - Pins: `board.rs` in each firmware crate, and nowhere else. After a change to the boards, run
   `python tools/import_pins.py ../BADAPPLE-Magic-Control-Deck`, and `cargo test` names every pin that is wrong.
 - What the user can change, and its defaults: `crates/deck-core/src/settings.rs`. The deck keeps it in flash.
+- The trackpad: what each gesture does is in `crates/deck-core/src/trackpad/gesture.rs`, speeds, tapping and how hard a
+  click is in `settings.rs` beside it.
 - Clocks and timings: `firmware/core/src/settings.rs`.
 - What the deck does: `crates/deck-core/src/deck.rs`. Everything that happens goes in there as an `Input`, and
   everything to be done comes out as an `Effect`. `firmware/core/src/app.rs` carries both to and from the tasks.
@@ -77,14 +79,17 @@ Each of these is a program of its own, for looking at or touching one part. Stop
 | `cargo try-screen` | Touch Bar | Colours, gradient, checks, a ruler to measure the glass, then brightness from dark to full. The first picture is sent the slow way: if only that one shows, the high-speed mode is at fault |
 | `cargo try-touch` | Touch Bar | A line follows each finger, and the log prints every contact. Needs the touch controller's firmware, below |
 | `cargo try-keyboard` | Core | Prints every key and the power button. The caps-lock light is on while a key is down |
-| `cargo try-trackpad` | Core | Prints every finger's place and force, the clicks, and the pointer movement |
+| `cargo try-trackpad` | Core | Prints every finger's place and force, the clicks, and what the gestures do |
+| `cargo try-haptics` | Core | Plays the clicks, and sets their strength and softness with two fingers |
 | `cargo try-lights` | Core | Blinks the status LED and fades the keyboard light |
 | `cargo try-power` | Core | Prints battery, charger and port readings every second. Switches nothing on |
 | `cargo try-usb` | Core | The power button moves the computer's pointer in a square, caps lock switches the status LED |
 | `cargo try-radio` | Core | Pings a dongle that runs `cargo dongle-selftest`, and prints how many answers come back |
 
 The Touch Bar board gets its supply from the core board, so run `cargo deck-selftest` on the core before
-`cargo try-screen` or `cargo try-touch`. Like the self-test, none of them charges the battery or turns on the haptic boost.
+`cargo try-screen` or `cargo try-touch`. Like the self-test, none of them charges the battery.
+Only `cargo try-haptics` turns on the haptic boost, on one or two cells: measure its 10 V first, as `docs/bring-up.md`
+says.
 
 ## The touch controller's firmware
 
@@ -159,6 +164,23 @@ battery, so it is no short-circuit protection: an own pack must have its own pro
 
 Bluetooth and the link to the dongle, updates over USB and radio, and the Touch Bar's layout.
 The USB ids are the test ids of pid.codes and must be replaced before anyone else gets a deck.
+
+## The trackpad
+
+| Fingers | What they do |
+| --- | --- |
+| One | Move the pointer. A tap or a press clicks |
+| One, pressed harder | A second click: play or pause |
+| One, along the right edge | Volume |
+| Two | Scroll, and glide on. A pinch zooms, a tap or a press is the right button |
+| Three | Up: task view. Down: desktop. Left and right: the next and the last desktop. Tap or press: middle button |
+| Four or five | Up and down: bigger and smaller window. Left and right: forward and back. Pinch: start menu. Spread: desktop |
+| Four, a tap | Quick settings |
+| Two, with Fn held | Up and down: stronger and weaker clicks. Right and left: softer and crisper. The deck remembers it |
+
+The shortcuts are those of Windows. How the clicks are played comes from
+[applespi-haptic](https://github.com/ukbodypilot/applespi-haptic), which was tried on a 12-inch MacBook only. If a deck's
+trackpad has no such actuator, everything but the clicks works.
 
 ## Keys the deck keeps for itself
 

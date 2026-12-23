@@ -24,6 +24,7 @@ postcard.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+crc.workspace = true
 deck-sim.workspace = true
 embedded-io-async = { workspace = true, features = ["std"] }
 proptest.workspace = true
