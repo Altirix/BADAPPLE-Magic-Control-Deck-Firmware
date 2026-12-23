@@ -1,9 +1,9 @@
 //! The Touch Bar's touch controller, over SPI.
 //!
 //! This is Apple's "Z2" protocol. Its only public description is Linux's `apple_z2` driver, which runs the Touch
-//! Bars of the laptops with Apple's own processors; this is a separate implementation of the same protocol. The A1990's and
-//! A2141's bars have the same signals, but nobody has published a test of the protocol on them: it is an
-//! assumption until the first board.
+//! Bars of the laptops with Apple's own processors; this is a separate implementation of the same protocol. Apple's
+//! system files for the A1990 and the A2141 name the same protocol and the same family of controllers, but nobody
+//! has published a test on their bars.
 //!
 //! The controller keeps no program of its own. After each reset it wants Apple's firmware, which can't be part of
 //! this repository: `tools/touch_firmware.py` makes the file, in the format Linux uses. Then it pulls its

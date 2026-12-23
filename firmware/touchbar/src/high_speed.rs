@@ -8,15 +8,24 @@
 //! not load the line: the high-speed pins float in low-power mode, and the low-power pins are low in high-speed
 //! mode, where their resistors belong to the divider that makes the small swing.
 
+use core::{
+    ops::Range,
+    sync::atomic::{AtomicU32, Ordering, fence},
+};
+
 use cortex_m::asm::delay;
-use deck_core::panel::{Burst, HEAD_WORDS};
+use deck_core::panel::{Burst, Checksum, HEAD_WORDS, Software};
 use embassy_rp::{
     dma,
-    pac::{self, clocks::vals::ClkHstxCtrlAuxsrc, dma::vals::TreqSel},
+    pac::{
+        self,
+        clocks::vals::ClkHstxCtrlAuxsrc,
+        dma::vals::{Calc, DataSize, TreqSel},
+    },
 };
 use embassy_time::{Duration, Timer};
 
-use crate::board::{CLOCK_HIGH, CLOCK_LOW, DATA_HIGH, NEGATIVE_LOW, POSITIVE_LOW};
+use crate::board::{CLOCK_HIGH, CLOCK_LOW, DATA_HIGH, DISPLAY_CHANNEL, NEGATIVE_LOW, POSITIVE_LOW};
 
 /// The pin functions.
 const FUNCTION_HSTX: u8 = 0;
@@ -25,11 +34,18 @@ const FUNCTION_GPIO: u8 = 5;
 const LEAD_US: u64 = 40;
 /// How often the end of a burst looks for progress before it gives up: a few milliseconds.
 const PATIENCE: u32 = 100_000;
+/// Bytes to try the checksum hardware on, away from the start of a word like most lines.
+const TRIAL: ([u32; 3], Range<usize>) = ([0x3231_00FF, 0x3635_3433, 0xFF39_3837], 2..11);
+
+/// Where the bytes go that the DMA only reads for their checksum.
+static NOWHERE: AtomicU32 = AtomicU32::new(0);
 
 /// The high-speed transmitter.
 #[expect(missing_debug_implementations, reason = "holds peripherals, which have no state to print")]
 pub struct HighSpeed {
     channel: dma::Channel<'static>,
+    /// The checksum hardware agrees with the software.
+    fast: bool,
 }
 
 /// The serialiser stopped in the middle of a picture.
@@ -44,7 +60,51 @@ impl HighSpeed {
         clocks.clk_hstx_ctrl().write(|clock| clock.set_auxsrc(ClkHstxCtrlAuxsrc::CLK_SYS));
         clocks.clk_hstx_div().write(|divider| divider.set_int(1));
         clocks.clk_hstx_ctrl().modify(|clock| clock.set_enable(true));
-        Self { channel }
+        let mut this = Self { channel, fast: true };
+        let (words, bytes) = TRIAL;
+        this.fast = this.sniff(&words, &bytes) == Some(Software.checksum(&words, bytes));
+        if !this.fast {
+            defmt::error!("display: the checksum hardware is wrong, using the slow way");
+        }
+        this
+    }
+
+    /// Lets the DMA read the bytes and its sniffer add them up: a byte a cycle or so, where the processor takes
+    /// about 30. `None` if the bytes are not all there, or the DMA did not finish.
+    fn sniff(&self, words: &[u32], bytes: &Range<usize>) -> Option<u16> {
+        if bytes.end > size_of_val(words) {
+            return None;
+        }
+        let count = u32::try_from(bytes.len()).ok()?;
+        let from = words.as_ptr().wrapping_byte_add(bytes.start).expose_provenance();
+        let (dma, channel) = (pac::DMA, self.channel.regs());
+        dma.sniff_data().write_value(0xFFFF);
+        dma.sniff_ctrl().write(|sniffer| {
+            sniffer.set_dmach(DISPLAY_CHANNEL);
+            sniffer.set_calc(Calc::CRC16R);
+            sniffer.set_en(true);
+        });
+        channel.read_addr().write_value(u32::try_from(from).ok()?);
+        channel.write_addr().write_value(u32::try_from(NOWHERE.as_ptr().expose_provenance()).ok()?);
+        channel.trans_count().write(|transfers| transfers.set_count(count));
+        // The pixels must be in memory before the DMA reads them.
+        fence(Ordering::SeqCst);
+        channel.ctrl_trig().write(|control| {
+            control.set_data_size(DataSize::SIZE_BYTE);
+            control.set_incr_read(true);
+            control.set_treq_sel(TreqSel::PERMANENT);
+            control.set_chain_to(DISPLAY_CHANNEL); // To itself: to none
+            control.set_irq_quiet(true);
+            control.set_sniff_en(true);
+            control.set_en(true);
+        });
+        let mut patience = PATIENCE;
+        while channel.ctrl_trig().read().busy() {
+            patience = patience.checked_sub(1)?;
+        }
+        // The data goes in low bit first, but the sum is kept high bit first.
+        let [low, high, ..] = dma.sniff_data().read().to_le_bytes();
+        Some(u16::from_le_bytes([low, high]).reverse_bits())
     }
 
     /// Sends a burst. The lanes must be at rest, and are again afterwards, also when this fails. Must not be
@@ -71,6 +131,13 @@ impl HighSpeed {
         let ended = critical_section::with(|_| end(registers, &burst.tail));
         drop(body);
         if ended { Ok(()) } else { Err(Stalled) }
+    }
+}
+
+impl Checksum for HighSpeed {
+    fn checksum(&mut self, words: &[u32], bytes: Range<usize>) -> u16 {
+        let sum = if self.fast { self.sniff(words, &bytes) } else { None };
+        sum.unwrap_or_else(|| Software.checksum(words, bytes))
     }
 }
 

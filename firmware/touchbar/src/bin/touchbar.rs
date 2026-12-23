@@ -13,10 +13,10 @@ use deck_core::{
 };
 use defmt_rtt as _;
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_rp::uart::{self, BufferedUart};
 use embassy_sync::{blocking_mutex::raw::ThreadModeRawMutex, channel::Channel, signal::Signal};
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use fw_touchbar::{
     board,
     checks::{self, Results},
@@ -32,10 +32,12 @@ type ToCore = Link<BufferedUart, FromTouchBar, ToTouchBar>;
 const TICK: Duration = Duration::from_millis(10);
 /// The pause before the touch panel gets another chance.
 const TOUCH_RETRY: Duration = Duration::from_secs(5);
+/// How long the touch panel waits to hear which model it is on, so that it does not start with the wrong firmware.
+const MODEL_WAIT: Duration = Duration::from_secs(3);
 
 /// What the fingers did.
 static CONTACTS: Channel<ThreadModeRawMutex, Contact, 32> = Channel::new();
-/// Another model than the touch task was started with.
+/// The model, when the core has said which it is or has changed its mind.
 static MODEL: Signal<ThreadModeRawMutex, Model> = Signal::new();
 
 #[embassy_executor::main]
@@ -63,7 +65,7 @@ async fn main(spawner: Spawner) {
         display,
         bar: Bar::new(Shape::of(model).length),
         light: None,
-        model,
+        model: None,
         brightness: State::START.brightness,
         results,
         updates,
@@ -82,14 +84,18 @@ async fn main(spawner: Spawner) {
 /// Reads the touch panel. Reading must not be cancelled, so it has a task of its own.
 #[embassy_executor::task]
 async fn touch(mut touch: Touch) {
+    if let Ok(model) = with_timeout(MODEL_WAIT, MODEL.wait()).await {
+        touch.fit(model);
+    }
     loop {
         let error = follow(&mut touch).await;
         defmt::error!("touch panel: {}", error);
-        // Trying again would not change these.
+        // Only another model's firmware would change these.
         if matches!(error, Error::NoFirmware | Error::BadFirmware) {
-            return;
+            touch.fit(MODEL.wait().await);
+        } else {
+            Timer::after(TOUCH_RETRY).await;
         }
-        Timer::after(TOUCH_RETRY).await;
     }
 }
 
@@ -97,9 +103,6 @@ async fn touch(mut touch: Touch) {
 async fn follow(touch: &mut Touch) -> Error {
     let mut contacts = touch.start().await;
     loop {
-        if let Some(model) = MODEL.try_take() {
-            touch.fit(model);
-        }
         match contacts {
             Ok(contacts) => {
                 for contact in contacts {
@@ -108,9 +111,13 @@ async fn follow(touch: &mut Touch) -> Error {
             }
             Err(error) => return error,
         }
-        contacts = match touch.wait().await {
-            Ok(()) => touch.read().await,
-            Err(error) => Err(error),
+        contacts = match select(touch.wait(), MODEL.wait()).await {
+            Either::First(Ok(())) => touch.read().await,
+            Either::First(Err(error)) => Err(error),
+            Either::Second(model) => {
+                touch.fit(model);
+                touch.start().await
+            }
         };
     }
 }
@@ -121,7 +128,8 @@ struct Program {
     bar: Bar,
     /// What the display was last told.
     light: Option<Light>,
-    model: Model,
+    /// What the core said. Until then the bar is the longer one.
+    model: Option<Model>,
     /// The last brightness the core sent.
     brightness: u8,
     results: Results,
@@ -184,7 +192,7 @@ impl Program {
     /// Changes to the bar of another model.
     fn fit(&mut self, model: Model) {
         let shape = Shape::of(model);
-        self.model = model;
+        self.model = Some(model);
         self.display.reshape(shape);
         self.bar = Bar::new(shape.length);
         self.bar.brightness(self.brightness);
@@ -222,7 +230,7 @@ impl Program {
                 Ok(())
             }
             ToTouchBar::State(state) => {
-                if state.model != self.model {
+                if self.model != Some(state.model) {
                     self.fit(state.model);
                 }
                 self.bar.deck(state, now());
