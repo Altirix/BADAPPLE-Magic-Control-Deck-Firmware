@@ -4,7 +4,7 @@ use deck_core::{
     deck::Input,
     link::{self, FromTouchBar, PROTOCOL, ToTouchBar},
 };
-use embassy_futures::select::{Either, Either3, select, select3};
+use embassy_futures::select::{Either3, select3};
 use embassy_nrf::{
     buffered_uarte::BufferedUarte,
     uarte::{self, Baudrate},
@@ -13,7 +13,7 @@ use embassy_time::{Duration, Ticker};
 use static_cell::StaticCell;
 
 use crate::{
-    app::{self, TOUCH_BAR_BRIGHTNESS, TOUCH_BAR_STATE},
+    app::{self, TOUCH_BAR_BRIGHTNESS, TOUCH_BAR_IN_USE, TOUCH_BAR_STATE},
     board::{Irqs, LinkPort},
 };
 
@@ -54,7 +54,7 @@ pub async fn run(port: LinkPort) -> ! {
     let mut connected = false;
     let mut ticker = Ticker::every(Duration::from_secs(1));
     loop {
-        let news = select(TOUCH_BAR_BRIGHTNESS.wait(), TOUCH_BAR_STATE.wait());
+        let news = select3(TOUCH_BAR_BRIGHTNESS.wait(), TOUCH_BAR_STATE.wait(), TOUCH_BAR_IN_USE.wait());
         let answer = match select3(link.receive(), news, ticker.next()).await {
             Either3::First(Ok(message)) => {
                 connected |= matches!(message, FromTouchBar::Hello { .. });
@@ -65,8 +65,9 @@ pub async fn run(port: LinkPort) -> ! {
                 defmt::warn!("Touch Bar link, receiving: {}", error);
                 None
             }
-            Either3::Second(Either::First(level)) => Some(ToTouchBar::Brightness(level)),
-            Either3::Second(Either::Second(state)) => Some(ToTouchBar::State(state)),
+            Either3::Second(Either3::First(level)) => Some(ToTouchBar::Brightness(level)),
+            Either3::Second(Either3::Second(state)) => Some(ToTouchBar::State(state)),
+            Either3::Second(Either3::Third(())) => Some(ToTouchBar::InUse),
             Either3::Third(()) => (!connected).then_some(ToTouchBar::Hello { protocol: PROTOCOL }),
         };
         if let Some(message) = answer

@@ -29,6 +29,9 @@ pub static READY: Signal<CriticalSectionRawMutex, Model> = Signal::new();
 
 type BusError = <Device as embedded_hal_async::i2c::ErrorType>::Error;
 
+/// How long the battery test's result may take to get into flash. The watchdog waits longer.
+const KEEP_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// What may bring the deck back from being off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WakeOn {
@@ -251,9 +254,11 @@ impl Power {
         let Some(found) = self.test.as_ref().and_then(CapacityTest::finish) else { return };
         self.rails.all_off();
         defmt::info!("battery test: {}", found);
+        storage::SETTINGS_KEPT.reset();
         app::handle(deck::Input::Tested(found));
-        Timer::after(storage::SETTLE).await;
-        Timer::after_millis(500).await;
+        if with_timeout(KEEP_TIMEOUT, storage::SETTINGS_KEPT.wait()).await.is_err() {
+            defmt::error!("the battery test's result was not kept");
+        }
         self.pet();
     }
 

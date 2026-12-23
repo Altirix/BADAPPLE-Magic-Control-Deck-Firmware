@@ -9,8 +9,7 @@ repository.workspace = true
 
 [dependencies]
 deck-core = { workspace = true, features = ["defmt"] }
-# One core, so turning interrupts off is a critical section.
-cortex-m = { workspace = true, features = ["critical-section-single-core"] }
+cortex-m.workspace = true
 defmt.workspace = true
 embassy-executor.workspace = true
 embassy-futures.workspace = true
@@ -18,6 +17,8 @@ embassy-nrf.workspace = true
 embassy-sync.workspace = true
 embassy-time.workspace = true
 embassy-usb.workspace = true
+nrf-mpsl.workspace = true
+nrf-sdc.workspace = true
 static_cell.workspace = true
 
 [lints]

@@ -27,6 +27,7 @@ impl State {
         deck: DeckState {
             model: Model::A1990,
             layer: Layer::Base,
+            fn_held: false,
             media_row: false,
             caps_lock: false,
             modifiers: 0,
@@ -34,6 +35,7 @@ impl State {
             battery: None,
             host: None,
             connected: Hosts::NONE,
+            pairing: None,
         },
         brightness: 160,
         pairing: None,

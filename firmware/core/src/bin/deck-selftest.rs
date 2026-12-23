@@ -18,7 +18,7 @@ use defmt::{error, info, warn};
 use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_futures::join::join4;
-use embassy_nrf::{gpio::Output, pac, radio::ieee802154::Radio};
+use embassy_nrf::{bind_interrupts, gpio::Output, pac, peripherals, radio::ieee802154::Radio};
 use embassy_time::{Delay, Duration, Timer, with_timeout};
 use fw_core::{
     bench,
@@ -29,6 +29,12 @@ use fw_core::{
 };
 use fw_nrf::{Supply, checks, radio};
 use panic_probe as _;
+
+bind_interrupts!(
+    struct RadioIrqs {
+        RADIO => embassy_nrf::radio::InterruptHandler<peripherals::RADIO>;
+    }
+);
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
@@ -74,7 +80,7 @@ async fn main(spawner: Spawner) {
 
     let usb = pac::POWER.usbregstatus().read().vbusdetect();
     report(&mut tally, "USB power on right port A", if usb { Outcome::Pass } else { Outcome::Absent });
-    let mut transceiver = Radio::new(board.radio, Irqs);
+    let mut transceiver = Radio::new(board.radio, RadioIrqs);
     let (outcome, range) = radio::ping(&mut transceiver).await;
     report(&mut tally, "radio, with the dongle", outcome);
     info!("  {}", range);

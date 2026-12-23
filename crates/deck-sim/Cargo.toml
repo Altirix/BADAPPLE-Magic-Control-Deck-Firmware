@@ -11,7 +11,7 @@ repository.workspace = true
 crc.workspace = true
 embedded-hal.workspace = true
 embedded-hal-async.workspace = true
-embedded-storage.workspace = true
+embedded-storage-async.workspace = true
 
 [lints]
 workspace = true

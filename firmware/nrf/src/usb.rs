@@ -1,7 +1,5 @@
 //! The USB keyboard and pointer. The deck uses it over a cable, the dongle will for the radio link.
 
-use core::cell::RefCell;
-
 use deck_core::{
     keyboard::hid::{KEYBOARD_DESCRIPTOR, MediaKey, POINTER_AND_MEDIA_DESCRIPTOR, POINTER_ID, PointerReport},
     outbox::{Outbox, Report},
@@ -17,10 +15,7 @@ use embassy_nrf::{
         vbus_detect::{self, HardwareVbusDetect},
     },
 };
-use embassy_sync::{
-    blocking_mutex::{Mutex, raw::CriticalSectionRawMutex},
-    signal::Signal,
-};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
 use embassy_time::{Duration, Timer, with_timeout};
 use embassy_usb::{
     Builder, Handler, UsbDevice,
@@ -32,21 +27,38 @@ use embassy_usb::{
 };
 use static_cell::StaticCell;
 
+use crate::mailbox::Mailbox;
+
 /// The test ids of pid.codes. They must be replaced before anyone else gets a deck.
-const VENDOR: u16 = 0x1209;
-const PRODUCT: u16 = 0x0001;
+pub const VENDOR: u16 = 0x1209;
+/// The other half of them.
+pub const PRODUCT: u16 = 0x0001;
 
 type Driver = usb::Driver<'static, HardwareVbusDetect>;
 
 /// What the computer has not been told yet.
-static OUTBOX: Mutex<CriticalSectionRawMutex, RefCell<Outbox>> = Mutex::new(RefCell::new(Outbox::new()));
-static FILLED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static MAILBOX: Mailbox = Mailbox::new();
 /// The computer's caps-lock light, when it changes.
 pub static CAPS_LOCK: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 /// Whether a computer is on the cable, when it changes. A charger is not one.
 pub static CONNECTED: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 /// Wakes a sleeping computer.
 static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// The interrupts the USB device needs, bound to its handlers.
+pub trait Interrupts:
+    Binding<USBD, usb::InterruptHandler<peripherals::USBD>>
+    + Binding<CLOCK_POWER, vbus_detect::InterruptHandler>
+    + 'static
+{
+}
+
+impl<T> Interrupts for T where
+    T: Binding<USBD, usb::InterruptHandler<peripherals::USBD>>
+        + Binding<CLOCK_POWER, vbus_detect::InterruptHandler>
+        + 'static
+{
+}
 
 /// Starts the USB device. It connects once there is 5 V on the port, and not before.
 ///
@@ -55,9 +67,7 @@ static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 pub fn start(
     spawner: Spawner,
     usbd: Peri<'static, peripherals::USBD>,
-    irqs: impl Binding<USBD, usb::InterruptHandler<peripherals::USBD>>
-    + Binding<CLOCK_POWER, vbus_detect::InterruptHandler>
-    + 'static,
+    irqs: impl Interrupts,
     product: &'static str,
 ) -> Result<(), SpawnError> {
     static CONFIGURATION: StaticCell<[u8; 256]> = StaticCell::new();
@@ -133,9 +143,9 @@ async fn writer(
     mut pointer: HidWriter<'static, Driver, { PointerReport::LENGTH }>,
 ) -> ! {
     loop {
-        FILLED.wait().await;
+        MAILBOX.wait().await;
         keyboard.ready().await;
-        while let Some(report) = with_outbox(Outbox::take) {
+        while let Some(report) = MAILBOX.take() {
             let write = async {
                 match report {
                     Report::Keyboard(report) => keyboard.write(&report.to_bytes()).await,
@@ -144,7 +154,7 @@ async fn writer(
                 }
             };
             if !matches!(with_timeout(Duration::from_millis(100), write).await, Ok(Ok(()))) {
-                with_outbox(|outbox| outbox.put_back(report));
+                MAILBOX.put_back(report);
                 Timer::after_millis(20).await;
                 keyboard.ready().await;
             }
@@ -154,13 +164,8 @@ async fn writer(
 
 /// Changes what the computer is to be told, and wakes it if it sleeps.
 pub fn post(change: impl FnOnce(&mut Outbox)) {
-    with_outbox(change);
-    FILLED.signal(());
+    MAILBOX.post(change);
     WAKE.signal(());
-}
-
-fn with_outbox<R>(f: impl FnOnce(&mut Outbox) -> R) -> R {
-    OUTBOX.lock(|outbox| f(&mut outbox.borrow_mut()))
 }
 
 #[embassy_executor::task]
@@ -174,7 +179,7 @@ struct Cable;
 impl Cable {
     fn connected(connected: bool) {
         // A key pressed for the last computer must not stay down on this one.
-        with_outbox(|outbox| *outbox = Outbox::new());
+        MAILBOX.clear();
         CONNECTED.signal(connected);
     }
 }
@@ -197,13 +202,13 @@ impl Handler for Cable {
 struct Wheel;
 
 /// Both wheels' switches in the pointer's feature report.
-const FINE_WHEELS: u8 = 0b0101;
+pub const FINE_WHEELS: u8 = 0b0101;
 
 impl RequestHandler for Wheel {
     fn get_report(&mut self, id: ReportId, buffer: &mut [u8]) -> Option<usize> {
         let (ReportId::Feature(POINTER_ID), [id, switches, ..]) = (id, buffer) else { return None };
         *id = POINTER_ID;
-        *switches = if with_outbox(|outbox| outbox.has_fine_wheel()) { FINE_WHEELS } else { 0 };
+        *switches = if MAILBOX.has_fine_wheel() { FINE_WHEELS } else { 0 };
         Some(2)
     }
 
@@ -211,7 +216,7 @@ impl RequestHandler for Wheel {
         let (ReportId::Feature(POINTER_ID), [POINTER_ID, switches]) = (id, data) else {
             return OutResponse::Rejected;
         };
-        with_outbox(|outbox| outbox.set_fine_wheel(switches & FINE_WHEELS != 0));
+        MAILBOX.post(|outbox| outbox.set_fine_wheel(switches & FINE_WHEELS != 0));
         OutResponse::Accepted
     }
 }

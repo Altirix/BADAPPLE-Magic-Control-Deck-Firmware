@@ -2,13 +2,16 @@
 //! inductors, no 32.768 kHz crystal.
 #![no_std]
 
+pub mod bluetooth;
 pub mod checks;
+pub mod mailbox;
 pub mod radio;
 pub mod usb;
 
 use embassy_nrf::{
     Peripherals,
     config::{Config, HfclkSource, LfclkSource, Reg0Voltage},
+    interrupt::{Interrupt, InterruptExt as _, Priority},
     pac,
 };
 
@@ -35,16 +38,36 @@ pub fn start(supply: Supply) -> Peripherals {
         Supply::External => None,
         Supply::Internal => Some(Reg0Voltage::_3V3),
     };
+    // The radio's interrupts must be able to interrupt all others.
+    config.gpiote_interrupt_priority = Priority::P3;
+    config.time_interrupt_priority = Priority::P3;
     let peripherals = embassy_nrf::init(config);
+    for interrupt in [
+        Interrupt::TWISPI0,
+        Interrupt::TWISPI1,
+        Interrupt::SPI2,
+        Interrupt::UARTE0,
+        Interrupt::SAADC,
+        Interrupt::USBD,
+    ] {
+        interrupt.set_priority(Priority::P3);
+    }
     calibrate_rc();
     peripherals
 }
 
-/// Trims the RC oscillator against the crystal, which takes about 16 ms. Repeat it when the temperature may have
-/// changed.
-pub fn calibrate_rc() {
+/// Trims the RC oscillator against the crystal, which takes about 16 ms. The Bluetooth controller repeats it by itself.
+fn calibrate_rc() {
     pac::CLOCK.events_done().write_value(0);
     pac::CLOCK.tasks_cal().write_value(1);
+    // Nothing may find it half done. The limit is for a crystal that does not run: `checks::clocks` tells.
+    for _ in 0..1_000 {
+        if pac::CLOCK.events_done().read() != 0 {
+            break;
+        }
+        cortex_m::asm::delay(3_200);
+    }
+    pac::CLOCK.events_done().write_value(0);
 }
 
 /// Why the chip last started, and clears it: the bits add up otherwise.
