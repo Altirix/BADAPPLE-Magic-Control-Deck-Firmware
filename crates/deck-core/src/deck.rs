@@ -17,10 +17,16 @@ use crate::{
     },
     link::{DeckState, Press, ToTouchBar},
     outbox::Report,
-    pointer::Pointer,
     selftest::Model,
     settings::Settings,
+    trackpad::{
+        self, Engine,
+        haptics::{self, Pulse},
+    },
 };
+
+/// How the trackpad moves things, and what its gestures do.
+const TRACKPAD: trackpad::settings::Settings = trackpad::settings::Settings::DEFAULT;
 
 /// Steps of the keyboard light, dark to full.
 const LIGHT_STEPS: [u8; 7] = [0, 32, 56, 96, 144, 200, 255];
@@ -148,6 +154,8 @@ pub enum Input {
 pub enum Effect {
     /// Tell a computer.
     Tell(Host, Report),
+    /// Tap against the fingers on the trackpad.
+    Tap(Pulse),
     /// Switch the caps-lock light.
     CapsLight(bool),
     /// Set the keyboard light.
@@ -166,7 +174,9 @@ pub struct Deck {
     keyboard: KeySet,
     layers: Layers,
     touch_bar: Option<Press>,
-    pointer: Pointer,
+    trackpad: Engine,
+    /// What the trackpad's gestures hold, and when its engine wants to go on.
+    gesture: trackpad::Response,
     battery: Option<Battery>,
     load: Load,
     connected: Hosts,
@@ -193,7 +203,8 @@ impl Deck {
             keyboard: KeySet::EMPTY,
             layers: Layers::new(),
             touch_bar: None,
-            pointer: Pointer::new(settings.pointer),
+            trackpad: Engine::new(),
+            gesture: trackpad::Response::default(),
             battery: None,
             load: Load::Normal,
             connected: Hosts::default(),
@@ -226,7 +237,7 @@ impl Deck {
         self.settings
     }
 
-    /// How much the battery lets the deck draw. The haptic clicks must follow it too.
+    /// How much the battery lets the deck draw.
     #[must_use]
     pub const fn load(&self) -> Load {
         self.load
@@ -235,7 +246,7 @@ impl Deck {
     /// When to come back with [`Input::Tick`] if nothing else happens before. It may change with every input.
     #[must_use]
     pub fn next_tick(&self) -> Option<u64> {
-        self.repeat_at.into_iter().chain(self.layers.next_update()).min()
+        self.repeat_at.into_iter().chain(self.layers.next_update()).chain(self.gesture.wake_at).min()
     }
 
     /// Takes one input, and hands every effect to `out` in order. `now` is in milliseconds and never goes back.
@@ -247,13 +258,18 @@ impl Deck {
             }
             Input::Keys(held) => {
                 self.keyboard = held;
+                self.trackpad.keys(&held, now);
                 self.keys_changed(now, out);
             }
             Input::TouchBar(held) => {
                 self.touch_bar = held;
                 self.keys_changed(now, out);
             }
-            Input::Touches(touches) => self.touched(&touches, out),
+            Input::Touches(touches) => {
+                let haptics = &mut self.settings.haptics;
+                let response = self.trackpad.touched(&touches, now, &TRACKPAD, haptics);
+                self.fingers_did(now, response, out);
+            }
             Input::TouchBarStarted => {
                 // It may have stopped with a key held.
                 self.touch_bar = None;
@@ -279,6 +295,10 @@ impl Deck {
             }
             Input::Command(command) => self.command(command, out),
             Input::Tick => {
+                if self.gesture.wake_at.is_some_and(|at| at <= now) {
+                    let response = self.trackpad.tick(now, &TRACKPAD);
+                    self.fingers_did(now, response, out);
+                }
                 if self.layers.next_update().is_some_and(|at| at <= now) {
                     self.keys_changed(now, out);
                 }
@@ -313,11 +333,28 @@ impl Deck {
         }))
     }
 
-    fn touched(&mut self, touches: &Touches, out: &mut impl FnMut(Effect)) {
-        let Some(report) = self.pointer.update(touches) else { return };
-        self.buttons = report.buttons;
-        if let Some(host) = self.host {
-            out(Effect::Tell(host, Report::Pointer(report)));
+    fn fingers_did(&mut self, now: u64, response: trackpad::Response, out: &mut impl FnMut(Effect)) {
+        let pulse = |effect: haptics::Effect| match self.load {
+            Load::Normal => self.settings.haptics.pulse(effect, false),
+            Load::Reduced => self.settings.haptics.pulse(effect, true),
+            Load::Minimal | Load::Off => None,
+        };
+        if let Some(pulse) = response.haptic.and_then(pulse) {
+            out(Effect::Tap(pulse));
+        }
+        let before = core::mem::replace(&mut self.gesture, response);
+        // The keys go first: they are what the wheel is to be turned with.
+        if (before.keys, before.media) != (response.keys, response.media) {
+            self.keys_changed(now, out);
+        }
+        if let Some(report) = response.pointer {
+            self.buttons = report.buttons;
+            if let Some(host) = self.host {
+                out(Effect::Tell(host, Report::Pointer(report)));
+            }
+        }
+        if response.tuned {
+            out(Effect::Save(self.settings));
         }
     }
 
@@ -331,6 +368,10 @@ impl Deck {
         let resolved = self.layers.update(&held, self.settings.keyboard, time);
         let mut now = if self.waiting_for_release { Output::default() } else { resolved };
         if !self.waiting_for_release {
+            for key in self.gesture.keys.iter() {
+                now.keys.insert(key);
+            }
+            now.media = now.media.or(self.gesture.media);
             match self.touch_bar {
                 Some(Press::Media(media)) => now.media = Some(media),
                 Some(Press::Shortcut { modifiers, key }) => {

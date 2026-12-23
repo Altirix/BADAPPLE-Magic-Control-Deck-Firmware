@@ -245,9 +245,6 @@ fn knows_what_each_pack_needs() {
     assert_eq!(apple.cells(), Cells::Three);
     assert!(!apple.needs_haptic_boost() && !Pack::Own(Cells::Three).needs_haptic_boost());
     assert!(Pack::Own(Cells::One).needs_haptic_boost() && Pack::Own(Cells::Two).needs_haptic_boost());
-    assert!(Pack::Own(Cells::One).wants_soft_haptics(3_699));
-    assert!(!Pack::Own(Cells::One).wants_soft_haptics(3_700));
-    assert!(!Pack::Own(Cells::Two).wants_soft_haptics(3_000));
     for (mv, good) in [(7_499, false), (7_500, true), (13_050, true), (13_051, false)] {
         assert_eq!(apple.check_voltage(mv).is_ok(), good, "{mv} mV");
     }

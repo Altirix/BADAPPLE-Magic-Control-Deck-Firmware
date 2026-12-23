@@ -82,7 +82,7 @@ jobs:
         run: |
           mkdir images
           for name in deck deck-selftest dongle-selftest \
-            try-keyboard try-lights try-power try-radio try-trackpad try-usb; do
+            try-haptics try-keyboard try-lights try-power try-radio try-trackpad try-usb; do
             cp "target/thumbv7em-none-eabihf/release/$name" "images/$name.elf"
           done
           for name in touchbar try-screen try-touch; do

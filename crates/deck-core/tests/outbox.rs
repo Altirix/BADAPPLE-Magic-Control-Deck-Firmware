@@ -8,7 +8,7 @@ use deck_core::{
 const DOWN: KeyboardReport = KeyboardReport { modifiers: 0, keys: [4, 0, 0, 0, 0, 0] };
 const UP: KeyboardReport = KeyboardReport { modifiers: 0, keys: [0; 6] };
 
-const fn moved(buttons: u8, x: i16, wheel: i8) -> PointerReport {
+const fn moved(buttons: u8, x: i16, wheel: i16) -> PointerReport {
     PointerReport { buttons, x, y: 0, wheel, pan: 0 }
 }
 
@@ -47,9 +47,10 @@ fn a_report_that_failed_is_tried_again() {
 #[test]
 fn movement_adds_up_while_the_computer_is_slow() {
     let mut outbox = Outbox::new();
-    outbox.pointer(moved(1, 30_000, 100));
-    outbox.pointer(moved(0, 30_000, 100));
-    assert_eq!(outbox.take(), Some(Report::Pointer(moved(0, i16::MAX, i8::MAX))));
+    outbox.set_fine_wheel(true);
+    outbox.pointer(moved(1, 30_000, 30_000));
+    outbox.pointer(moved(0, 30_000, 30_000));
+    assert_eq!(outbox.take(), Some(Report::Pointer(moved(0, i16::MAX, i16::MAX))));
 }
 
 #[test]
@@ -57,4 +58,20 @@ fn the_pointer_does_not_jump_when_the_computer_comes_back() {
     let mut outbox = Outbox::new();
     outbox.put_back(Report::Pointer(moved(1, 500, 3)));
     assert_eq!(outbox.take(), Some(Report::Pointer(moved(1, 0, 0))));
+}
+
+#[test]
+fn a_plain_computer_gets_whole_notches_and_loses_nothing() {
+    let mut outbox = Outbox::new();
+    let mut notches = 0;
+    for _ in 0..12 {
+        outbox.pointer(moved(0, 0, -50));
+        if let Some(Report::Pointer(report)) = outbox.take() {
+            notches += report.wheel;
+        }
+    }
+    assert_eq!(notches, -5);
+    outbox.set_fine_wheel(true);
+    outbox.pointer(moved(0, 0, -50));
+    assert_eq!(outbox.take(), Some(Report::Pointer(moved(0, 0, -50))));
 }

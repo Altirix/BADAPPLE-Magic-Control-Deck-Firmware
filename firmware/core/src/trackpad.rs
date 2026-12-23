@@ -5,8 +5,9 @@ use deck_core::{
     deck,
     keyboard::KeySet,
     selftest::Model,
+    trackpad::haptics::Actuator,
 };
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_nrf::{
     gpio::{Input, Level, Output, OutputDrive, Pull},
     spim::{self, Spim},
@@ -14,7 +15,7 @@ use embassy_nrf::{
 use embassy_time::{Delay, Timer};
 
 use crate::{
-    app::{self, CAPS_LIGHT, KEY_LIGHT},
+    app::{self, CAPS_LIGHT, KEY_LIGHT, TAPS},
     board::{Irqs, TrackpadPort},
     settings,
 };
@@ -66,11 +67,13 @@ impl Trackpad {
     }
 }
 
-/// Passes on what the trackpad sends, and sets the lights of an A1990's keyboard.
+/// Passes on what the trackpad sends, plays the clicks, and sets the lights of an A1990's keyboard.
 #[embassy_executor::task]
 pub async fn run(port: TrackpadPort, model: Model) -> ! {
     let mut trackpad = Trackpad::open(port).await;
+    let mut actuator = Actuator::default();
     send(&mut trackpad, Command::EnableMultitouch).await;
+    send(&mut trackpad, Command::FindActuator).await;
     loop {
         // An A2141's keyboard has tasks of its own for its lights.
         let lights = async {
@@ -82,17 +85,33 @@ pub async fn run(port: TrackpadPort, model: Model) -> ! {
                 Model::A2141 => core::future::pending().await,
             }
         };
-        match select(trackpad.wait(), lights).await {
-            Either::First(()) => receive(&mut trackpad, model).await,
-            Either::Second(command) => send(&mut trackpad, command).await,
+        match select3(TAPS.receive(), trackpad.wait(), lights).await {
+            Either3::First(pulse) => {
+                // Once only: a click that comes late feels wrong.
+                if let Some(command) = actuator.play(pulse)
+                    && let Err(error) = trackpad.send(command).await
+                {
+                    defmt::warn!("no click: {}", error);
+                }
+            }
+            Either3::Second(()) => receive(&mut trackpad, &mut actuator, model).await,
+            Either3::Third(command) => send(&mut trackpad, command).await,
         }
     }
 }
 
-async fn receive(trackpad: &mut Trackpad, model: Model) {
-    match trackpad.read().await {
+async fn receive(trackpad: &mut Trackpad, actuator: &mut Actuator, model: Model) {
+    let event = trackpad.read().await;
+    if let Ok(event) = &event {
+        for command in actuator.event(event) {
+            send(trackpad, command).await;
+        }
+    }
+    match event {
         Ok(Event::Touches(touches)) => app::handle(deck::Input::Touches(touches)),
         Ok(Event::Keys(keys)) if model == Model::A1990 => app::handle(deck::Input::Keys(keys)),
+        Ok(Event::Actuator(found)) => defmt::info!("trackpad clicks: {}", found),
+        Ok(Event::NotPlayed) => defmt::debug!("a click was refused"),
         Ok(Event::Keys(_) | Event::RollOver | Event::Done | Event::Partial | Event::Identity { .. }) => {}
         Ok(Event::Other { kind }) => {
             defmt::debug!("the trackpad sent a message of unknown type {=u16:x}", kind);

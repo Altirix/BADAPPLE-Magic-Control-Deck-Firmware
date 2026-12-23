@@ -1,14 +1,14 @@
-//! Tries the trackpad: prints every finger's place, size and force, the clicks, and the pointer movement `deck` would
-//! make of them.
+//! Tries the trackpad: prints every finger's place, size and force, the clicks, and what `deck` would make of them.
 #![no_std]
 #![no_main]
 
 use deck_core::{
     applespi::{Command, Event},
-    pointer::{Pointer, Speed},
+    trackpad::{Engine, Response, haptics::Haptics, settings::Settings},
 };
 use defmt_rtt as _;
 use embassy_executor::Spawner;
+use embassy_time::Instant;
 use fw_core::{bench, board::Board, trackpad::Trackpad};
 use fw_nrf::Supply;
 use panic_probe as _;
@@ -28,13 +28,18 @@ async fn main(spawner: Spawner) {
             Err(problem) => defmt::error!("the trackpad did not take {}: {}", command, problem),
         }
     }
-    let mut pointer = Pointer::new(Speed::default());
+    let mut engine = Engine::new();
+    let mut haptics = Haptics::DEFAULT;
+    let mut before = Response::default();
     loop {
         match bench::next_event(&mut trackpad).await {
             Some(Event::Touches(touches)) => {
                 defmt::info!("{}", touches);
-                if let Some(report) = pointer.update(&touches) {
-                    defmt::info!("  {}", report);
+                let now = Instant::now().as_millis();
+                let response = engine.touched(&touches, now, &Settings::DEFAULT, &mut haptics);
+                if response != before {
+                    defmt::info!("  {}", response);
+                    before = response;
                 }
             }
             Some(event) => defmt::info!("{}", event),

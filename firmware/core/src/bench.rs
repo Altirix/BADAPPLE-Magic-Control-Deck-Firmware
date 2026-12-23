@@ -35,8 +35,9 @@ pub async fn share(mut bus: Bus<'static, peripherals::TWISPI0>) -> &'static Shar
 }
 
 /// Switches on the trackpad's and keyboard's supply if the battery and the charger's settings fit, as `deck` does.
-/// `None` when they don't, or when the model can't be told: the log says why.
-pub async fn power_up(bus: &'static SharedBus, rails: &mut Rails) -> Option<Model> {
+///
+/// Returns the battery, too. `None` when they don't, or when the model can't be told: the log says why.
+pub async fn power_up(bus: &'static SharedBus, rails: &mut Rails) -> Option<(Model, Pack)> {
     let mut charger = Bq25792::new(Device::new(bus));
     let (cells, now) = match (charger.cells().await, charger.measure(&mut Delay).await) {
         (Ok(cells), Ok(now)) => (cells, now),
@@ -47,15 +48,15 @@ pub async fn power_up(bus: &'static SharedBus, rails: &mut Rails) -> Option<Mode
     };
     let gauge = Gauge::new(Device::new(bus)).read().await.ok();
     let found = StartUp::decide(Pack::identify(cells, gauge.as_ref()), now.vbat_mv);
-    if found.pack().is_none() {
+    let Some(pack) = found.pack() else {
         error!("the battery and the charger's settings don't fit, so the rails stay off: {}, {}", found, now);
         return None;
-    }
+    };
     rails.peripherals_on().await;
     match PowerBus::scan(&mut Device::new(bus)).await.model() {
         Ok(model) => {
             info!("this is an {}, {}", model, found);
-            Some(model)
+            Some((model, pack))
         }
         Err(reason) => {
             error!("only one keyboard expander answers: {}", reason);
