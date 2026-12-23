@@ -49,6 +49,11 @@ impl Touch {
         }
     }
 
+    /// Changes to the glass of another model. A finger that is down now comes down again.
+    pub fn fit(&mut self, model: Model) {
+        self.tracker = Tracker::new(Glass::of(model), Shape::of(model));
+    }
+
     /// Starts or restarts the controller. Returns the contacts that were down and must be forgotten.
     ///
     /// # Errors

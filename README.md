@@ -183,7 +183,7 @@ no accuracy for the current out of the battery, so compare it with a meter in th
 
 ## Not written yet
 
-Bluetooth and the link to the dongle, updates over USB and radio, and the Touch Bar's layout.
+Bluetooth and the link to the dongle, and updates over USB and radio.
 The USB ids are the test ids of pid.codes and must be replaced before anyone else gets a deck.
 
 ## The trackpad
