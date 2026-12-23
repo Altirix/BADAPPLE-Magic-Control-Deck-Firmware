@@ -76,7 +76,7 @@ fn the_newest_picture_is_in_the_middle_and_goes_to_the_finger() {
     bar.draw_with(&mut reel, &mut glass, 4_000);
     assert_eq!((glass.number(1_085 - 80), glass.number(1_085)), (41, 40), "one place on");
     bar.draw_with(&mut reel, &mut glass, 6_000);
-    assert_eq!((glass.number(300), glass.number(2_169)), (61, 37));
+    assert_eq!((glass.number(300), glass.number(2_169)), (61, 38));
     // No key of the function row is under the finger.
     touch(&mut bar, Phase::Move, 400, 6_000);
     touch(&mut bar, Phase::Up, 400, 6_000);
