@@ -2,84 +2,16 @@
 #![no_std]
 #![no_main]
 
-use deck_core::{keyboard::matrix::Matrix, power::Cutoff, selftest::Model};
 use defmt_rtt as _;
-use embassy_executor::{SpawnError, Spawner};
-use embassy_nrf::{
-    Peri, peripherals,
-    wdt::{self, HaltConfig, WatchdogHandle},
-};
-use embassy_sync::mutex::Mutex;
-use fw_core::{
-    app,
-    board::{Board, Irqs},
-    i2c::{Device, SharedBus},
-    keyboard, led, link,
-    power::{self, Power},
-    storage::{self, Storage},
-    trackpad,
-};
-use fw_nrf::{Supply, usb};
+use embassy_executor::Spawner;
+use fw_core::{board::Board, start::start};
+use fw_nrf::Supply;
 use panic_probe as _;
-use static_cell::StaticCell;
-
-/// Ticks of the 32.768 kHz clock: 10 s.
-const WATCHDOG_TICKS: u32 = 327_680;
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let board = Board::new(fw_nrf::start(Supply::External));
-    if start(spawner, board).await.is_err() {
+    if start(spawner, board, None).await.is_err() {
         defmt::error!("a task was started twice");
-    }
-}
-
-async fn start(spawner: Spawner, mut board: Board) -> Result<(), SpawnError> {
-    static BUS: StaticCell<SharedBus> = StaticCell::new();
-
-    let reset = fw_nrf::take_reset_reasons();
-    defmt::info!("deck {}, reset reasons {=u32:b}", env!("CARGO_PKG_VERSION"), reset.0);
-
-    let mut storage = Storage::new(board.flash);
-    app::start(storage.load());
-    spawner.spawn(storage::run(storage)?);
-    spawner.spawn(app::clock()?);
-    spawner.spawn(app::cable()?);
-    spawner.spawn(led::run(board.led)?);
-    usb::start(spawner, board.usb, Irqs, "Magic Control Deck")?;
-
-    if !board.power_bus.is_idle().await {
-        board.power_bus.free().await;
-    }
-    let bus = BUS.init(Mutex::new(board.power_bus));
-    spawner.spawn(power::run(Power {
-        bus,
-        pd: board.pd,
-        rails: board.rails,
-        charger_int: board.charger_int,
-        button: board.button,
-        watchdog: watchdog(board.watchdog),
-        cutoff: if fw_nrf::take_empty() { Cutoff::tripped() } else { Cutoff::default() },
-    })?);
-
-    let model = power::READY.wait().await;
-    spawner.spawn(trackpad::run(board.trackpad, model)?);
-    spawner.spawn(link::run(board.link)?);
-    if model == Model::A2141 {
-        spawner.spawn(keyboard::run(Matrix::new(Device::new(bus), Device::new(bus)))?);
-        spawner.spawn(keyboard::light(board.key_light)?);
-    }
-    Ok(())
-}
-
-fn watchdog(peripheral: Peri<'static, peripherals::WDT>) -> Option<WatchdogHandle> {
-    let mut config = wdt::Config::default();
-    config.timeout_ticks = WATCHDOG_TICKS;
-    config.action_during_debug_halt = HaltConfig::Pause;
-    if let Ok((_, [handle])) = wdt::Watchdog::try_new::<_, 1>(peripheral, config) {
-        Some(handle)
-    } else {
-        defmt::error!("the watchdog already runs with other settings");
-        None
     }
 }

@@ -2,10 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{deck::Host, keyboard::keymap::Options, trackpad::haptics::Haptics};
+use crate::{capacity::Capacity, deck::Host, keyboard::keymap::Options, trackpad::haptics::Haptics};
 
 /// Raise this with every change to [`Settings`]. Settings of another version are dropped for the defaults.
-pub const VERSION: u8 = 3;
+pub const VERSION: u8 = 4;
 
 /// The settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +21,8 @@ pub struct Settings {
     pub touch_bar_brightness: u8,
     /// The computer to use whenever it can be reached. `None` takes the best one.
     pub preferred_host: Option<Host>,
+    /// What the last battery test found. Only for showing: the limits don't follow it.
+    pub battery_test: Option<Capacity>,
 }
 
 impl Default for Settings {
@@ -31,6 +33,7 @@ impl Default for Settings {
             key_light: 96,
             touch_bar_brightness: 160,
             preferred_host: None,
+            battery_test: None,
         }
     }
 }

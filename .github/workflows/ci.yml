@@ -81,7 +81,7 @@ jobs:
       - name: Collect the images
         run: |
           mkdir images
-          for name in deck deck-selftest dongle-selftest \
+          for name in battery-test deck deck-selftest dongle-selftest \
             try-haptics try-keyboard try-lights try-power try-radio try-trackpad try-usb; do
             cp "target/thumbv7em-none-eabihf/release/$name" "images/$name.elf"
           done

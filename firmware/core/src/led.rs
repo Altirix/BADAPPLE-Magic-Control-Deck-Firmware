@@ -12,6 +12,8 @@ pub enum Light {
     Starting,
     /// All is well: off.
     Running,
+    /// The battery test waits for the charger to be unplugged: slow, even blinks.
+    Unplug,
     /// Something is wrong: this many blinks, a pause, and again.
     Trouble(Trouble),
 }
@@ -55,9 +57,22 @@ pub fn show(light: Light) {
 pub async fn run(mut led: Output<'static>) -> ! {
     let mut light = Light::Starting;
     loop {
-        if let Either::First(next) = select(LIGHT.wait(), pattern(&mut led, light)).await {
-            light = next;
-        }
+        // The same light again must not start its pattern over: long ones would never end.
+        let change = async {
+            loop {
+                let next = LIGHT.wait().await;
+                if next != light {
+                    return next;
+                }
+            }
+        };
+        let shine = async {
+            loop {
+                pattern(&mut led, light).await;
+            }
+        };
+        let Either::First(next) = select(change, shine).await;
+        light = next;
     }
 }
 
@@ -70,6 +85,12 @@ async fn pattern(led: &mut Output<'static>, light: Light) {
         Light::Running => {
             led.set_low();
             core::future::pending::<()>().await;
+        }
+        Light::Unplug => {
+            led.set_high();
+            Timer::after_secs(1).await;
+            led.set_low();
+            Timer::after_secs(1).await;
         }
         Light::Trouble(trouble) => {
             for _ in 0..trouble.blinks() {
