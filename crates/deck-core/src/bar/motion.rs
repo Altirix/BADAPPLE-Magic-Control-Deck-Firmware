@@ -11,7 +11,7 @@ use super::{
 
 /// A change of screens goes in steps, which leaves the display the time to show each.
 const STEP_MS: u64 = 50;
-/// How far the glass is after each step, in 256ths: fast at first, then slower.
+/// How far the glass is after each step, in parts of 256: fast at first, then slower.
 const STEPS: [u16; 5] = [108, 180, 224, 247, 255];
 /// How much of the new screen's text shows then.
 const FRESH: [u8; 5] = [0, 0, 51, 136, 221];
@@ -254,7 +254,7 @@ fn eased(value: i32, goal: i32, passed: u64) -> i32 {
     })
 }
 
-/// Between two places, in 256ths of the way.
+/// Between two places, in parts of 256.
 fn part_way(from: u16, to: u16, part: u16) -> u16 {
     let (from, to, part) = (i32::from(from), i32::from(to), i32::from(part));
     whole(from.saturating_add(to.saturating_sub(from).saturating_mul(part) / 256))

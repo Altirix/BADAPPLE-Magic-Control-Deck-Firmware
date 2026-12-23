@@ -125,7 +125,7 @@ impl Shape {
 
     fn draw(&self, column: &mut Column, x: u16) {
         let Some(along) = x.checked_sub(self.x).filter(|along| *along < self.width) else { return };
-        // Half its height here, in 32nds of a pixel: at a round end from four places inside the column.
+        // Half its height here, in 32 parts to a pixel: at a round end from four places inside the column.
         let from_end = along.min(self.width.saturating_sub(along).saturating_sub(1));
         let half = if self.is_round && from_end < self.half {
             let radius = u32::from(self.half).saturating_mul(8);
@@ -400,7 +400,7 @@ impl Under {
         }
     }
 
-    /// The colour at a place in 64ths of a pixel, mixed from the four pixels around it.
+    /// The colour at a place, in 64 parts to a pixel, mixed from the four pixels around it.
     fn at(&self, x: i32, y: i32) -> [u32; 3] {
         let (x, y) = (x.unsigned_abs(), y.unsigned_abs());
         let column = |x: u32| {
@@ -438,7 +438,7 @@ impl Lens {
         let skip = usize::from(from_end).saturating_mul(ROWS).saturating_mul(5);
         let shape = LENS.get(skip..).unwrap_or_default().as_chunks().0;
 
-        // It makes things larger: a place in it shows one that is nearer to its middle. In 64ths of a pixel.
+        // It makes things larger: a place in it shows one that is nearer to its middle. 64 parts are a pixel.
         let amount = i32::from(self.amount);
         let nearer = 256_i32.saturating_sub(amount.saturating_mul(44) / 255);
         let from_middle = |place: i32, middle: i32| place.saturating_sub(middle).saturating_mul(nearer) / 256;
