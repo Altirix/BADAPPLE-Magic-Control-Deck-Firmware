@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     applespi::Touches,
+    battery::Load,
     keyboard::{
         Key, KeySet,
         hid::{KeyboardReport, PointerReport},
@@ -23,6 +24,9 @@ use crate::{
 
 /// Steps of the keyboard light, dark to full.
 const LIGHT_STEPS: [u8; 7] = [0, 32, 56, 96, 144, 200, 255];
+
+/// The Touch Bar's brightness when the battery allows the least: its keys must stay readable.
+const LEAST_BRIGHTNESS: u8 = 24;
 
 /// How long a key that steps the light is held before it repeats, and then how often, in milliseconds.
 const REPEAT_AFTER: u64 = 500;
@@ -132,6 +136,8 @@ pub enum Input {
     CapsLock(Host, bool),
     /// The battery was measured. `None` without one.
     Battery(Option<Battery>),
+    /// How much the battery lets the deck draw.
+    Load(Load),
     /// The time [`Deck::next_tick`] asked for has come.
     Tick,
 }
@@ -162,6 +168,7 @@ pub struct Deck {
     touch_bar: Option<Press>,
     pointer: Pointer,
     battery: Option<Battery>,
+    load: Load,
     connected: Hosts,
     caps_lock: Hosts,
     host: Option<Host>,
@@ -188,6 +195,7 @@ impl Deck {
             touch_bar: None,
             pointer: Pointer::new(settings.pointer),
             battery: None,
+            load: Load::Normal,
             connected: Hosts::default(),
             caps_lock: Hosts::default(),
             host: None,
@@ -218,6 +226,12 @@ impl Deck {
         self.settings
     }
 
+    /// How much the battery lets the deck draw. The haptic clicks must follow it too.
+    #[must_use]
+    pub const fn load(&self) -> Load {
+        self.load
+    }
+
     /// When to come back with [`Input::Tick`] if nothing else happens before. It may change with every input.
     #[must_use]
     pub fn next_tick(&self) -> Option<u64> {
@@ -229,7 +243,7 @@ impl Deck {
         match input {
             Input::Ready(model) => {
                 self.model = Some(model);
-                out(Effect::KeyLight(self.settings.key_light));
+                out(self.key_light());
             }
             Input::Keys(held) => {
                 self.keyboard = held;
@@ -245,7 +259,7 @@ impl Deck {
                 self.touch_bar = None;
                 self.keys_changed(now, out);
                 self.shown = None;
-                out(Effect::TouchBar(ToTouchBar::Brightness(self.settings.touch_bar_brightness)));
+                out(self.touch_bar_brightness());
             }
             Input::Connected(host, connected) => {
                 self.connected.set(host, connected);
@@ -256,6 +270,13 @@ impl Deck {
             }
             Input::CapsLock(host, on) => self.caps_lock.set(host, on),
             Input::Battery(battery) => self.battery = battery,
+            Input::Load(load) => {
+                if load != self.load {
+                    self.load = load;
+                    out(self.key_light());
+                    out(self.touch_bar_brightness());
+                }
+            }
             Input::Command(command) => self.command(command, out),
             Input::Tick => {
                 if self.layers.next_update().is_some_and(|at| at <= now) {
@@ -270,6 +291,26 @@ impl Deck {
             }
         }
         self.show(out);
+    }
+
+    /// The keyboard light as set, or less to spare the battery.
+    const fn key_light(&self) -> Effect {
+        let level = self.settings.key_light;
+        Effect::KeyLight(match self.load {
+            Load::Normal => level,
+            Load::Reduced => level / 3,
+            Load::Minimal | Load::Off => 0,
+        })
+    }
+
+    /// The same for the Touch Bar.
+    fn touch_bar_brightness(&self) -> Effect {
+        let level = self.settings.touch_bar_brightness;
+        Effect::TouchBar(ToTouchBar::Brightness(match self.load {
+            Load::Normal => level,
+            Load::Reduced => level / 2,
+            Load::Minimal | Load::Off => level.min(LEAST_BRIGHTNESS),
+        }))
     }
 
     fn touched(&mut self, touches: &Touches, out: &mut impl FnMut(Effect)) {
@@ -343,7 +384,7 @@ impl Deck {
             }
         }
         if self.settings.key_light != before.key_light {
-            out(Effect::KeyLight(self.settings.key_light));
+            out(self.key_light());
         }
         if self.settings != before {
             out(Effect::Save(self.settings));

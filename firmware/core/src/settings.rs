@@ -1,6 +1,7 @@
 //! What is likely to change once there is hardware to try it on. What the user can change is in
 //! `deck_core::settings`.
 
+use deck_core::battery::OwnPack;
 use embassy_nrf::spim::Frequency;
 use embassy_time::Duration;
 
@@ -13,6 +14,11 @@ pub const TRACKPAD_START: Duration = Duration::from_millis(200);
 pub const SCAN_PERIOD: Duration = Duration::from_millis(5);
 /// Scans a key must hold its new state for.
 pub const DEBOUNCE_SCANS: u8 = 2;
+
+/// The own pack, if one is fitted instead of Apple's: fill it in from the pack's data sheet.
+///
+/// While the capacity is `None` it is charged with 500 mA at most and may give 1 A. An Apple pack's gauge tells its own.
+pub const OWN_PACK: OwnPack = OwnPack { capacity_mah: None, max_charge_ma: None, max_discharge_ma: None };
 
 /// How often the battery and the ports are looked at.
 pub const POWER_PERIOD: Duration = Duration::from_secs(2);

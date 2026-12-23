@@ -117,9 +117,26 @@ The layers are in `crates/deck-core/src/keyboard/keymap.rs`. `caps_lock_layer: f
 | 3 blinks | The battery does not fit the cell-count resistor, or is flat |
 | 4 blinks | The battery is plugged in backwards |
 | 5 blinks | Only one of the A2141's two keyboard expanders answers |
+| 6 blinks | Charging stopped to protect the battery: too hot, its gauge silent, a charger fault, or it took too long |
 
 Hold the power button for three seconds to switch off. A press or a charger starts the deck again; after the battery
 ran empty, only a charger does.
+
+## The battery's limits
+
+| | Apple's pack | An own pack |
+|---|---|---|
+| Charge current | What its gauge asks for, at most half its capacity an hour and 3 A | Half its capacity an hour, at most 2.5 A |
+| Discharge current | Its capacity in an hour, at most 3 A | The same, or what its data sheet says |
+| Charging by temperature | None below 0 °C or above 45 °C, a fifth of its capacity an hour below 10 °C | Not measured: the board has no sensor for it |
+| Longest charge | 24 h | 12 h |
+
+**An own pack's capacity must be set** in `OWN_PACK` in `firmware/core/src/settings.rs`. Until then it is charged with
+500 mA at most and may give 1 A.
+
+Too much current, 50 °C or a low battery dims the lights and then switches them off. If the battery still gives half
+more than its limit, or reaches 60 °C, the deck switches off. Firmware looks every two seconds and can't disconnect the
+battery, so it is no short-circuit protection: an own pack must have its own protection circuit.
 
 ## Not written yet
 
