@@ -15,8 +15,6 @@ pub struct State {
     pub deck: DeckState,
     /// The bar's own brightness, 0 to 255.
     pub brightness: u8,
-    /// A computer wants to pair, and shows this six-digit code.
-    pub pairing: Option<u32>,
     /// New firmware is going in: how far it is, in percent.
     pub updating: Option<u8>,
 }
@@ -39,7 +37,6 @@ impl State {
             updating: None,
         },
         brightness: 160,
-        pairing: None,
         updating: None,
     };
 }
