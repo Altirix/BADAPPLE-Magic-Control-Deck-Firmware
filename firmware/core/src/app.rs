@@ -61,6 +61,7 @@ pub fn handle(input: Input) {
     });
 }
 
+#[expect(clippy::needless_pass_by_value, reason = "the deck gives them away")]
 fn act(effect: Effect) {
     match effect {
         Effect::Tell(Host::Usb, report) => usb::post(|outbox| outbox.post(report)),
@@ -79,7 +80,7 @@ fn act(effect: Effect) {
         Effect::TouchBar(ToTouchBar::Brightness(level)) => TOUCH_BAR_BRIGHTNESS.signal(level),
         Effect::TouchBar(ToTouchBar::InUse) => TOUCH_BAR_IN_USE.signal(()),
         // The link's own business.
-        Effect::TouchBar(ToTouchBar::Hello { .. } | ToTouchBar::SelfTest) => {}
+        Effect::TouchBar(ToTouchBar::Hello { .. } | ToTouchBar::Update(_) | ToTouchBar::SelfTest) => {}
         Effect::Save(settings) => SAVE.signal(settings),
     }
 }

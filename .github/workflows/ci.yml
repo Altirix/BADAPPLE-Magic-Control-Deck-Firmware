@@ -40,8 +40,11 @@ jobs:
         run: dirname "$(find "$(rustc --print sysroot)" -name llvm-ar)" >> "$GITHUB_PATH"
       - name: Clippy, nRF52840
         run: cargo clippy --locked --target thumbv7em-none-eabihf -p fw-nrf -p fw-core -p fw-dongle -- -D warnings
+      # By itself: it has its own critical sections, and the others have the Bluetooth controller's.
+      - name: Clippy, nRF52840 bootloader
+        run: cargo clippy --locked --target thumbv7em-none-eabihf -p boot-nrf -- -D warnings
       - name: Clippy, RP2354A
-        run: cargo clippy --locked --target thumbv8m.main-none-eabihf -p fw-touchbar -- -D warnings
+        run: cargo clippy --locked --target thumbv8m.main-none-eabihf -p boot-rp -p fw-touchbar -- -D warnings
       - name: Documentation
         run: cargo doc --locked --no-deps
         env:
@@ -82,6 +85,8 @@ jobs:
         run: dirname "$(find "$(rustc --print sysroot)" -name llvm-ar)" >> "$GITHUB_PATH"
       - name: nRF52840 images
         run: cargo build --locked --release --target thumbv7em-none-eabihf -p fw-core -p fw-dongle
+      - name: nRF52840 bootloader
+        run: cargo build --locked --release --target thumbv7em-none-eabihf -p boot-nrf
       # deny.toml lets a flaw in these crates pass because they are not used.
       - name: No crypto-bigint in the images
         run: |
@@ -92,15 +97,15 @@ jobs:
             if grep -E "crypto_bigint|elliptic_curve|p256::" symbols.txt; then exit 1; fi
           done
       - name: RP2354A images
-        run: cargo build --locked --release --target thumbv8m.main-none-eabihf -p fw-touchbar
+        run: cargo build --locked --release --target thumbv8m.main-none-eabihf -p boot-rp -p fw-touchbar
       - name: Collect the images
         run: |
           mkdir images
-          for name in battery-test deck deck-selftest dongle dongle-selftest \
+          for name in battery-test boot-nrf deck deck-selftest dongle dongle-selftest \
             try-haptics try-keyboard try-lights try-power try-radio try-trackpad try-usb; do
             cp "target/thumbv7em-none-eabihf/release/$name" "images/$name.elf"
           done
-          for name in touchbar try-screen try-touch; do
+          for name in boot-rp touchbar try-screen try-touch; do
             cp "target/thumbv8m.main-none-eabihf/release/$name" "images/$name.elf"
           done
           size images/*.elf | tee -a "$GITHUB_STEP_SUMMARY"

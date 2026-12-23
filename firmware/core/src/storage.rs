@@ -7,7 +7,7 @@ use deck_core::{
 use embassy_futures::select::{Either3, select3};
 use embassy_sync::{blocking_mutex::raw::ThreadModeRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer};
-use nrf_mpsl::Flash;
+use fw_nrf::bluetooth::{FlashPart, SharedFlash};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
@@ -28,13 +28,13 @@ pub static SETTINGS_KEPT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 
 /// The chip's flash.
 #[expect(missing_debug_implementations, reason = "holds a peripheral, which has no state to print")]
-pub struct Storage(Flash<'static>);
+pub struct Storage(FlashPart);
 
 impl Storage {
     /// Takes the flash.
     #[must_use]
-    pub const fn new(flash: Flash<'static>) -> Self {
-        Self(flash)
+    pub const fn new(flash: &'static SharedFlash) -> Self {
+        Self(fw_nrf::update::all_of(flash))
     }
 
     /// The settings kept, or the defaults.

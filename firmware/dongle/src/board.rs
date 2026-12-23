@@ -42,6 +42,8 @@ pub struct Board {
     pub bluetooth: fw_nrf::bluetooth::Parts,
     /// The radio, for its test.
     pub radio: Peri<'static, peripherals::RADIO>,
+    /// The watchdog.
+    pub watchdog: Peri<'static, peripherals::WDT>,
     /// The analogue converter.
     pub adc: Peri<'static, peripherals::SAADC>,
 }
@@ -56,6 +58,7 @@ impl Board {
             usb: p.USBD,
             bluetooth: fw_nrf::bluetooth_parts!(p),
             radio: p.RADIO,
+            watchdog: p.WDT,
             adc: p.SAADC,
         }
     }

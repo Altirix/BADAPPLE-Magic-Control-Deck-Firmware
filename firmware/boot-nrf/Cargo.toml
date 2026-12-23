@@ -1,0 +1,23 @@
+[package]
+name = "boot-nrf"
+description = "Bootloader of the nRF52840"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The other programs of this chip get theirs from the Bluetooth controller: build this one by itself.
+cortex-m = { workspace = true, features = ["critical-section-single-core"] }
+cortex-m-rt.workspace = true
+deck-core.workspace = true
+defmt-rtt.workspace = true
+embassy-embedded-hal.workspace = true
+embassy-sync.workspace = true
+embassy-boot-nrf.workspace = true
+embassy-nrf.workspace = true
+embedded-storage.workspace = true
+
+[lints]
+workspace = true

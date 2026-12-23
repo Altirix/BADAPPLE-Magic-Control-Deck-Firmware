@@ -108,6 +108,10 @@ pub struct Board {
     pub touch: TouchPort,
     /// Goes to the touch panel, and nowhere else.
     pub touch_detect: Peri<'static, peripherals::PIN_29>,
+    /// The flash, for updates.
+    pub flash: Peri<'static, peripherals::FLASH>,
+    /// The watchdog.
+    pub watchdog: Peri<'static, peripherals::WATCHDOG>,
     /// Held at their levels for as long as the program runs.
     _held: Held,
 }
@@ -201,6 +205,8 @@ pub fn start() -> Board {
         spi_config,
     );
     Board {
+        flash: p.FLASH,
+        watchdog: p.WATCHDOG,
         link,
         panel_bus,
         display: DisplayPort {

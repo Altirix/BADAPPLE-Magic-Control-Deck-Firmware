@@ -1,0 +1,22 @@
+[package]
+name = "update-deck"
+description = "Loads new firmware into the deck and the dongle over USB"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+deck-core.workspace = true
+heapless.workspace = true
+nusb.workspace = true
+object.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+deck-sim.workspace = true
+embassy-futures.workspace = true
+
+[lints]
+workspace = true

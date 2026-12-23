@@ -18,10 +18,11 @@ use crate::{
         keymap::{Command, Layer},
     },
     selftest::{Model, Outcome},
+    update,
 };
 
 /// Raise this with every change to the messages. Two sides that differ say so and don't go on.
-pub const PROTOCOL: u8 = 4;
+pub const PROTOCOL: u8 = 5;
 /// The link's speed.
 pub const BAUD: u32 = 460_800;
 /// Longest encoded frame, with its zero.
@@ -56,10 +57,12 @@ pub struct DeckState {
     pub connected: Hosts,
     /// Pairing with a new one, if that is going on.
     pub pairing: Option<Pairing>,
+    /// A new program is on its way into the deck: how much of it is there, in percent.
+    pub updating: Option<u8>,
 }
 
 /// From the nRF52840 to the RP2354A.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ToTouchBar {
     /// Asks who is there. The answer is [`FromTouchBar::Hello`].
@@ -67,6 +70,9 @@ pub enum ToTouchBar {
         /// The sender's [`PROTOCOL`].
         protocol: u8,
     },
+    /// Brings the bar a new program. This and [`ToTouchBar::Hello`] must stay where they are and as they are, whatever
+    /// the [`PROTOCOL`], or two sides that differ could not be brought together again.
+    Update(update::Request),
     /// Sets the display's brightness.
     Brightness(u8),
     /// What the deck is doing, sent with every change.
@@ -86,6 +92,8 @@ pub enum FromTouchBar {
         /// The sender's [`PROTOCOL`].
         protocol: u8,
     },
+    /// The answer to [`ToTouchBar::Update`]. It must stay where it is, like that one.
+    Update(update::Answer),
     /// What is held on the Touch Bar now. A slider sends a press and a release for each step, 20 ms or more apart:
     /// the computer is told of the latest state, and could miss a shorter press.
     Held(Option<Press>),

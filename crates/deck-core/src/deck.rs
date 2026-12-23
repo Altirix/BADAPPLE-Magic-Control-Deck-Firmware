@@ -162,6 +162,8 @@ pub enum Input {
     CapsLock(Host, bool),
     /// Pairing began, or ended.
     Pairing(Option<Pairing>),
+    /// How much of a new program is there, in percent, or that none is on its way.
+    Updating(Option<u8>),
     /// The battery was measured. `None` without one.
     Battery(Option<Battery>),
     /// How much the battery lets the deck draw.
@@ -173,7 +175,7 @@ pub enum Input {
 }
 
 /// Something to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Effect {
     /// Tell a computer.
@@ -221,6 +223,7 @@ pub struct Deck {
     caps_light: bool,
     /// When the Touch Bar last heard that the deck is in use.
     in_use: Option<u64>,
+    updating: Option<u8>,
     pairing: Option<Pairing>,
     passkey: u32,
     /// The keys held when a passkey was last typed on.
@@ -251,6 +254,7 @@ impl Deck {
             shown: None,
             caps_light: false,
             in_use: None,
+            updating: None,
             pairing: None,
             passkey: 0,
             typed_on: KeySet::EMPTY,
@@ -328,6 +332,7 @@ impl Deck {
             }
             Input::CapsLock(host, on) => self.caps_lock.set(host, on),
             Input::Pairing(pairing) => self.pairing_changed(now, pairing, out),
+            Input::Updating(percent) => self.updating = percent,
             Input::Battery(battery) => self.battery = battery,
             Input::Load(load) => {
                 if load != self.load {
@@ -603,6 +608,7 @@ impl Deck {
             host: self.host,
             connected: self.connected,
             pairing: self.pairing,
+            updating: self.updating,
         };
         if self.shown != Some(state) {
             self.shown = Some(state);

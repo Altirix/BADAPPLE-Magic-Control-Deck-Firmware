@@ -22,6 +22,7 @@ use fw_touchbar::{
     checks::{self, Results},
     display::Display,
     touch::{Error, Touch},
+    update::Updates,
 };
 use panic_probe as _;
 
@@ -44,6 +45,7 @@ async fn main(spawner: Spawner) {
     let mut board = board::start();
     defmt::info!("touch bar {}", env!("CARGO_PKG_VERSION"));
 
+    let updates = Updates::new(board.flash, board.watchdog);
     // The core says which bar it is with its first message. Until then it is the longer one.
     let model = Model::A1990;
     let mut display = Display::start(board.display, Shape::of(model)).await;
@@ -66,6 +68,8 @@ async fn main(spawner: Spawner) {
         model: None,
         brightness: State::START.brightness,
         results,
+        updates,
+        is_updating: false,
     };
     let mut result = program.link.send(FromTouchBar::Hello { protocol: PROTOCOL }).await;
     loop {
@@ -129,11 +133,15 @@ struct Program {
     /// The last brightness the core sent.
     brightness: u8,
     results: Results,
+    updates: Updates,
+    /// The bar shows how far an update is.
+    is_updating: bool,
 }
 
 impl Program {
     /// Waits for something to happen and brings the bar up to date.
     async fn step(&mut self) -> Result<(), uart::Error> {
+        self.updates.tick().await;
         // Both can be cancelled without losing anything.
         match select3(self.link.receive(), CONTACTS.receive(), Timer::after(TICK)).await {
             Either3::First(message) => self.message(message?).await?,
@@ -193,7 +201,19 @@ impl Program {
 
     /// Acts on a message from the core.
     async fn message(&mut self, message: ToTouchBar) -> Result<(), uart::Error> {
+        self.updates.heard();
         match message {
+            ToTouchBar::Update(request) => {
+                if let Some(answer) = self.updates.handle(request).await {
+                    self.link.send(FromTouchBar::Update(answer)).await?;
+                }
+                if self.updates.must_restart() {
+                    // The answer must be out before.
+                    Timer::after_millis(50).await;
+                    self.updates.restart();
+                }
+                Ok(())
+            }
             ToTouchBar::Hello { protocol } => {
                 if protocol != PROTOCOL {
                     defmt::error!(
@@ -214,6 +234,10 @@ impl Program {
                     self.fit(state.model);
                 }
                 self.bar.deck(state, now());
+                if state.updating.is_some() || self.is_updating {
+                    self.is_updating = state.updating.is_some();
+                    self.bar.updating(state.updating, now());
+                }
                 Ok(())
             }
             ToTouchBar::InUse => {

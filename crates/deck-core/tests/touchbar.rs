@@ -27,6 +27,7 @@ use proptest::prelude::*;
 
 /// The numbers that take the most bytes.
 const FULLEST: DeckState = DeckState {
+    updating: Some(100),
     model: Model::A2141,
     layer: Layer::Numbers,
     fn_held: true,

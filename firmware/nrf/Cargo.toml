@@ -11,12 +11,14 @@ repository.workspace = true
 deck-core = { workspace = true, features = ["defmt"] }
 cortex-m.workspace = true
 defmt.workspace = true
+embassy-embedded-hal.workspace = true
 embassy-executor.workspace = true
 embassy-futures.workspace = true
 embassy-nrf.workspace = true
 embassy-sync.workspace = true
 embassy-time.workspace = true
 embassy-usb.workspace = true
+heapless.workspace = true
 nrf-mpsl.workspace = true
 nrf-sdc.workspace = true
 static_cell.workspace = true

@@ -4,10 +4,6 @@ use deck_core::{
     capacity::CapacityTest, keyboard::matrix::Matrix, power::Cutoff, selftest::Model, settings::Settings,
 };
 use embassy_executor::{SpawnError, Spawner};
-use embassy_nrf::{
-    Peri, peripherals,
-    wdt::{self, HaltConfig, WatchdogHandle},
-};
 use embassy_sync::mutex::Mutex;
 use fw_nrf::{
     bluetooth::{Bluetooth, Role},
@@ -22,11 +18,8 @@ use crate::{
     keyboard, led, link,
     power::{self, Power},
     storage::{self, Storage},
-    trackpad,
+    trackpad, update,
 };
-
-/// Ticks of the 32.768 kHz clock: 10 s.
-const WATCHDOG_TICKS: u32 = 327_680;
 
 /// Starts every task. `irqs` comes from [`fw_nrf::bind_radio_and_usb`].
 ///
@@ -58,6 +51,7 @@ pub async fn start(
             app::start(settings);
             let bonds = storage.bonds().await;
             spawner.spawn(storage::run(storage)?);
+            spawner.spawn(update::run(flash)?);
             spawner.spawn(bluetooth::run(controller, bonds)?);
         }
         Err(reason) => {
@@ -80,7 +74,7 @@ pub async fn start(
         rails: board.rails,
         charger_int: board.charger_int,
         button: board.button,
-        watchdog: watchdog(board.watchdog),
+        watchdog: fw_nrf::watchdog(board.watchdog),
         cutoff: if fw_nrf::take_empty() { Cutoff::tripped() } else { Cutoff::default() },
         test,
     })?);
@@ -93,16 +87,4 @@ pub async fn start(
         spawner.spawn(keyboard::light(board.key_light)?);
     }
     Ok(())
-}
-
-fn watchdog(peripheral: Peri<'static, peripherals::WDT>) -> Option<WatchdogHandle> {
-    let mut config = wdt::Config::default();
-    config.timeout_ticks = WATCHDOG_TICKS;
-    config.action_during_debug_halt = HaltConfig::Pause;
-    if let Ok((_, [handle])) = wdt::Watchdog::try_new::<_, 1>(peripheral, config) {
-        Some(handle)
-    } else {
-        defmt::error!("the watchdog already runs with other settings");
-        None
-    }
 }

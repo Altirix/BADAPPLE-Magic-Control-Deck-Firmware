@@ -6,3 +6,4 @@ pub mod checks;
 pub mod display;
 pub mod high_speed;
 pub mod touch;
+pub mod update;

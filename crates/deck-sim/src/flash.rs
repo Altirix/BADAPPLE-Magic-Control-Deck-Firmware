@@ -5,13 +5,12 @@
     reason = "a wrong address must fail the test"
 )]
 
-use embedded_storage_async::nor_flash::{
-    ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash,
-};
+use embedded_storage::nor_flash::{ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash};
+use embedded_storage_async::nor_flash as asynch;
 
 const PAGE: usize = 4_096;
 
-/// Two pages of the nRF52840's flash. It panics on a write to a word that is not blank, and can lose power.
+/// Pages of the nRF52840's flash, two unless told otherwise. It panics on a write to a word that is not blank, and can lose power.
 #[derive(Clone, Debug)]
 pub struct Flash {
     bytes: Vec<u8>,
@@ -44,6 +43,12 @@ impl Flash {
         Self::default()
     }
 
+    /// Blank flash of this many pages.
+    #[must_use]
+    pub fn with_pages(pages: usize) -> Self {
+        Self { bytes: vec![0xFF; PAGE * pages], ..Self::default() }
+    }
+
     /// Flash full of something else.
     #[must_use]
     pub fn used(byte: u8) -> Self {
@@ -74,7 +79,7 @@ impl ErrorType for Flash {
 impl ReadNorFlash for Flash {
     const READ_SIZE: usize = 1;
 
-    async fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), PowerLost> {
+    fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), PowerLost> {
         let start = offset as usize;
         bytes.copy_from_slice(&self.bytes[start..start + bytes.len()]);
         Ok(())
@@ -89,7 +94,7 @@ impl NorFlash for Flash {
     const WRITE_SIZE: usize = 4;
     const ERASE_SIZE: usize = PAGE;
 
-    async fn erase(&mut self, from: u32, to: u32) -> Result<(), PowerLost> {
+    fn erase(&mut self, from: u32, to: u32) -> Result<(), PowerLost> {
         assert!(
             (from as usize).is_multiple_of(PAGE) && (to as usize).is_multiple_of(PAGE),
             "whole pages only"
@@ -104,7 +109,7 @@ impl NorFlash for Flash {
         Ok(())
     }
 
-    async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), PowerLost> {
+    fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), PowerLost> {
         for (index, word) in bytes.chunks_exact(4).enumerate() {
             let at = offset as usize + index * 4;
             self.step()?;
@@ -112,5 +117,30 @@ impl NorFlash for Flash {
             self.bytes[at..at + 4].copy_from_slice(word);
         }
         Ok(())
+    }
+}
+
+impl asynch::ReadNorFlash for Flash {
+    const READ_SIZE: usize = <Self as ReadNorFlash>::READ_SIZE;
+
+    async fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), PowerLost> {
+        ReadNorFlash::read(self, offset, bytes)
+    }
+
+    fn capacity(&self) -> usize {
+        ReadNorFlash::capacity(self)
+    }
+}
+
+impl asynch::NorFlash for Flash {
+    const WRITE_SIZE: usize = <Self as NorFlash>::WRITE_SIZE;
+    const ERASE_SIZE: usize = <Self as NorFlash>::ERASE_SIZE;
+
+    async fn erase(&mut self, from: u32, to: u32) -> Result<(), PowerLost> {
+        NorFlash::erase(self, from, to)
+    }
+
+    async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), PowerLost> {
+        NorFlash::write(self, offset, bytes)
     }
 }
