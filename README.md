@@ -10,7 +10,7 @@ built yet, so nothing here has run on hardware.
 | `crates/board-check` | Compares the pin tables with the boards' netlists |
 | `firmware/core` | The core board's nRF52840: `deck`, `deck-selftest` and the `try-` programs |
 | `firmware/touchbar` | The Touch Bar board's RP2354A: `touchbar`, which runs its own tests at every start, `try-screen` and `try-touch` |
-| `firmware/dongle` | The dongle's nRF52840: `dongle-selftest` |
+| `firmware/dongle` | The dongle's nRF52840: `dongle` and `dongle-selftest` |
 | `firmware/nrf` | What both nRF52840 boards share |
 
 One image serves every build: it works out the model (A1990 or A2141) and the battery at start-up.
@@ -185,7 +185,7 @@ no accuracy for the current out of the battery, so compare it with a meter in th
 
 ## Not written yet
 
-The dongle's program, and updates over USB.
+Updates over USB.
 The USB ids are the test ids of pid.codes and must be replaced before anyone else gets a deck.
 
 ## The trackpad
@@ -214,7 +214,24 @@ trackpad has no such actuator, everything but the clicks works.
 The deck keeps one computer, and a new one takes the place of the old one. It comes back by itself from then on.
 After an update that changes `BONDS_VERSION`, remove the deck on the computer and pair again.
 
-Fn+2 held does the same for the dongle, without a number. The dongle's program is not written yet.
+## The dongle
+
+Load it with `cargo dongle`. It is a keyboard and trackpad to the computer, which needs no Bluetooth of its own.
+
+1. Plug the dongle into the computer. For a minute after that it takes a new deck, and its LED blinks fast.
+2. Hold Fn+2 on the deck for three seconds.
+
+| LED | Meaning |
+|---|---|
+| On | The deck is there |
+| Blinks slowly | Looking for the deck |
+| Blinks fast | The same, and a new deck may come |
+| Off | The computer does not listen |
+
+Neither shows a number, so someone close by with the right equipment could join in while the two pair. Afterwards the
+link is encrypted.
+
+## Nordic's library
 
 The lower half of Bluetooth is Nordic's own library, whose
 [licence](https://github.com/nrfconnect/sdk-nrfxlib/blob/main/LICENSE) allows it on Nordic's chips only.

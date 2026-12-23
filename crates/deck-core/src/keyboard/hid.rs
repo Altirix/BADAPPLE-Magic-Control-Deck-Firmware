@@ -204,6 +204,12 @@ impl KeyboardReport {
         }
         bytes
     }
+
+    /// Reads the bytes back.
+    #[must_use]
+    pub const fn from_bytes([modifiers, _, keys @ ..]: [u8; 8]) -> Self {
+        Self { modifiers, keys }
+    }
 }
 
 /// The pointer report.
@@ -235,6 +241,19 @@ impl PointerReport {
         let [pan_low, pan_high] = self.pan.to_le_bytes();
         [POINTER_ID, self.buttons, x_low, x_high, y_low, y_high, wheel_low, wheel_high, pan_low, pan_high]
     }
+
+    /// Reads the bytes back, without the report id.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; Self::LENGTH - 1]) -> Self {
+        let [buttons, x_low, x_high, y_low, y_high, wheel_low, wheel_high, pan_low, pan_high] = bytes;
+        Self {
+            buttons,
+            x: i16::from_le_bytes([x_low, x_high]),
+            y: i16::from_le_bytes([y_low, y_high]),
+            wheel: i16::from_le_bytes([wheel_low, wheel_high]),
+            pan: i16::from_le_bytes([pan_low, pan_high]),
+        }
+    }
 }
 
 /// A key of the HID consumer page.
@@ -260,6 +279,17 @@ pub enum MediaKey {
 }
 
 impl MediaKey {
+    const ALL: [Self; 8] = [
+        Self::BrightnessUp,
+        Self::BrightnessDown,
+        Self::NextTrack,
+        Self::PreviousTrack,
+        Self::PlayPause,
+        Self::Mute,
+        Self::VolumeUp,
+        Self::VolumeDown,
+    ];
+
     const fn usage(self) -> u16 {
         match self {
             Self::BrightnessUp => 0x6F,
@@ -282,5 +312,11 @@ impl MediaKey {
         };
         let [low, high] = usage.to_le_bytes();
         [MEDIA_ID, low, high]
+    }
+
+    /// Reads the key held back, without the report id.
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; 2]) -> Option<Self> {
+        Self::ALL.into_iter().find(|key| key.usage() == u16::from_le_bytes(bytes))
     }
 }
