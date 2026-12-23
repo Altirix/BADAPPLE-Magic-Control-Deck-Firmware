@@ -2,10 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{deck::Host, keyboard::keymap::Options, pointer::Speed};
+use crate::{deck::Host, keyboard::keymap::Options, trackpad::haptics::Haptics};
 
 /// Raise this with every change to [`Settings`]. Settings of another version are dropped for the defaults.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 /// The settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -13,8 +13,8 @@ pub const VERSION: u8 = 1;
 pub struct Settings {
     /// How the keys are laid out.
     pub keyboard: Options,
-    /// How fast the pointer moves and scrolls.
-    pub pointer: Speed,
+    /// How the trackpad's clicks feel.
+    pub haptics: Haptics,
     /// Keyboard light, 0 to 255.
     pub key_light: u8,
     /// Touch Bar brightness, 0 to 255.
@@ -27,7 +27,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             keyboard: Options::default(),
-            pointer: Speed::default(),
+            haptics: Haptics::default(),
             key_light: 96,
             touch_bar_brightness: 160,
             preferred_host: None,

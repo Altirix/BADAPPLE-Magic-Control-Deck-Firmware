@@ -8,7 +8,10 @@ use embedded_hal::digital::OutputPin;
 use embedded_hal_async::{delay::DelayNs, spi::SpiBus};
 use heapless::Vec;
 
-use crate::keyboard::{Key, KeySet};
+use crate::{
+    keyboard::{Key, KeySet},
+    trackpad::haptics::Pulse,
+};
 
 /// Every packet is this long.
 pub const PACKET: usize = 256;
@@ -28,7 +31,24 @@ const FLAG_READ: u8 = 0x20;
 const FLAG_WRITE: u8 = 0x40;
 const DEVICE_KEYBOARD: u8 = 0x01;
 const DEVICE_TRACKPAD: u8 = 0x02;
+/// The magnet that makes the clicks. That it is here, and how it is driven, was found out by the authors of
+/// `applespi-haptic` on a 12-inch `MacBook`. Whether an A1990 and an A2141 do the same is still to be tried.
+const DEVICE_ACTUATOR: u8 = 0x03;
 const DEVICE_INFO: u8 = 0xD0;
+
+/// Asks a device to describe itself.
+const KIND_INFO: u16 = 0x1020;
+/// Lets the computer make the clicks.
+const KIND_ACTUATOR_MODE: u16 = 0x2152;
+/// Plays a click.
+const KIND_ACTUATOR_PLAY: u16 = 0x5351;
+/// The start of the actuator's HID descriptor: its usage page and usage.
+const ACTUATOR_USAGE: [u8; 5] = [0x06, 0x00, 0xFF, 0x09, 0x0D];
+/// In the same descriptor, the report that plays a click.
+const ACTUATOR_REPORT: [u8; 2] = [0x85, 0x53];
+/// The shape of a full click, as recorded from macOS. Without it the actuator plays a short tick.
+const CLICK_SHAPE: [u8; 15] =
+    [0x03, 0x02, 0x22, 0x48, 0x49, 0x01, 0x04, 0x60, 0x17, 0x2D, 0x03, 0x02, 0x18, 0x32, 0x1E];
 
 /// The four bytes the controller answers a good write with.
 const WRITE_OK: [u8; 4] = [0xAC, 0x27, 0x68, 0xD5];
@@ -97,6 +117,10 @@ pub enum Event {
         /// Model flags, meaning unknown.
         flags: u8,
     },
+    /// The answer to [`Command::FindActuator`]: whether there is one this driver knows.
+    Actuator(bool),
+    /// The actuator did not play: it needs [`Command::TakeActuator`] first.
+    NotPlayed,
     /// The answer to any other command.
     Done,
     /// The first half of a longer message.
@@ -116,6 +140,12 @@ pub enum Command {
     Identify,
     /// Report every finger instead of a plain mouse.
     EnableMultitouch,
+    /// Ask whether there is an actuator for the clicks.
+    FindActuator,
+    /// Make the clicks from here. The actuator forgets this when it restarts.
+    TakeActuator,
+    /// Play a click.
+    Play(Pulse),
     /// Caps-lock LED.
     CapsLed(bool),
     /// Keyboard backlight. The light comes on at 32.
@@ -126,8 +156,17 @@ pub enum Command {
 #[must_use]
 pub fn encode(command: Command, counter: u8) -> [u8; PACKET] {
     let (device, kind, zero, response, body) = match command {
-        Command::Identify => (DEVICE_INFO, 0x1020_u16, 0x02, Some(0x0200_u16), Vec::new()),
+        Command::Identify => (DEVICE_INFO, KIND_INFO, DEVICE_TRACKPAD, Some(0x0200_u16), Vec::new()),
         Command::EnableMultitouch => (DEVICE_TRACKPAD, 0x0252, 0, None, bytes(&[0x02, 0x01])),
+        Command::FindActuator => (DEVICE_INFO, KIND_INFO, DEVICE_ACTUATOR, Some(0x0200), Vec::new()),
+        Command::TakeActuator => (DEVICE_ACTUATOR, KIND_ACTUATOR_MODE, 0, None, bytes(&[0x21, 0x01])),
+        Command::Play(Pulse { strength, softness, full }) => {
+            let mut body = bytes(&[0x53, 0x01, strength, softness]);
+            if full {
+                push(&mut body, &CLICK_SHAPE);
+            }
+            (DEVICE_ACTUATOR, KIND_ACTUATOR_PLAY, 0, None, body)
+        }
         Command::CapsLed(on) => (DEVICE_KEYBOARD, 0x0151, 0, None, bytes(&[0x01, if on { 2 } else { 0 }])),
         Command::Backlight(level) => {
             let [on_low, on_high] = if level > 0 { 0x01F4_u16 } else { 0x0001 }.to_le_bytes();
@@ -163,7 +202,7 @@ fn push<const N: usize>(to: &mut Vec<u8, N>, from: &[u8]) {
     debug_assert!(fitted, "command longer than its buffer");
 }
 
-fn bytes(from: &[u8]) -> Vec<u8, 8> {
+fn bytes(from: &[u8]) -> Vec<u8, 20> {
     let mut to = Vec::new();
     push(&mut to, from);
     to
@@ -228,7 +267,7 @@ fn decode(flags: u8, device: u8, message: &[u8]) -> Result<Event, ParseError> {
     if CRC.checksum(message) != 0 {
         return Err(ParseError::MessageCrc);
     }
-    let [kind_low, kind_high, .., len_low, len_high] = *header;
+    let [kind_low, kind_high, status, .., len_low, len_high] = *header;
     let kind = u16::from_le_bytes([kind_low, kind_high]);
     let length = usize::from(u16::from_le_bytes([len_low, len_high]));
     if length.checked_add(CRC_LEN) != Some(rest.len()) {
@@ -237,13 +276,21 @@ fn decode(flags: u8, device: u8, message: &[u8]) -> Result<Event, ParseError> {
     match (flags, device, kind) {
         (FLAG_READ, DEVICE_KEYBOARD, 0x0110) => keys(rest),
         (FLAG_READ, DEVICE_TRACKPAD, 0x0210) => touches(rest),
-        (FLAG_WRITE, DEVICE_INFO, 0x1020) => match rest.get(105..107) {
+        (FLAG_WRITE, DEVICE_INFO, KIND_INFO) if status == DEVICE_ACTUATOR => {
+            Ok(Event::Actuator(contains(rest, &ACTUATOR_USAGE) && contains(rest, &ACTUATOR_REPORT)))
+        }
+        (FLAG_WRITE, DEVICE_ACTUATOR, KIND_ACTUATOR_PLAY) if status == 0x02 => Ok(Event::NotPlayed),
+        (FLAG_WRITE, DEVICE_INFO, KIND_INFO) => match rest.get(105..107) {
             Some([flags, model]) => Ok(Event::Identity { model: *model, flags: *flags }),
             _ => Err(ParseError::Length),
         },
         (FLAG_WRITE, ..) => Ok(Event::Done),
         _ => Ok(Event::Other { kind }),
     }
+}
+
+fn contains(bytes: &[u8], wanted: &[u8]) -> bool {
+    bytes.windows(wanted.len()).any(|window| window == wanted)
 }
 
 fn keys(body: &[u8]) -> Result<Event, ParseError> {

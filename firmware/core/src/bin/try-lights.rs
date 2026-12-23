@@ -15,7 +15,7 @@ async fn main(spawner: Spawner) {
     let _: Spawner = spawner;
     let mut board = Board::new(fw_nrf::start(Supply::External));
     let bus = bench::share(board.power_bus).await;
-    let model = bench::power_up(bus, &mut board.rails).await;
+    let model = bench::power_up(bus, &mut board.rails).await.map(|(model, _)| model);
     // An A1990's trackpad controller has the light, an A2141 has a pin for it.
     let mut trackpad = None;
     let mut pin = None;

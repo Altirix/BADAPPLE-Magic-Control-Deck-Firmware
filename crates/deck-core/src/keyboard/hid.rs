@@ -54,13 +54,13 @@ pub const POINTER_AND_MEDIA_DESCRIPTOR: &[u8] = &[
     0xA1, 0x00, //   Collection (Physical)
     0x05, 0x09, //     Usage Page (Button)
     0x19, 0x01, //     Usage Minimum (1)
-    0x29, 0x03, //     Usage Maximum (3)
+    0x29, 0x05, //     Usage Maximum (5)
     0x15, 0x00, //     Logical Minimum (0)
     0x25, 0x01, //     Logical Maximum (1)
     0x75, 0x01, //     Report Size (1)
-    0x95, 0x03, //     Report Count (3)
+    0x95, 0x05, //     Report Count (5)
     0x81, 0x02, //     Input (Data, Variable, Absolute)
-    0x75, 0x05, //     Report Size (5)
+    0x75, 0x03, //     Report Size (3)
     0x95, 0x01, //     Report Count (1)
     0x81, 0x01, //     Input (Constant)
     0x05, 0x01, //     Usage Page (Generic Desktop)
@@ -71,16 +71,43 @@ pub const POINTER_AND_MEDIA_DESCRIPTOR: &[u8] = &[
     0x75, 0x10, //     Report Size (16)
     0x95, 0x02, //     Report Count (2)
     0x81, 0x06, //     Input (Data, Variable, Relative)
-    0x09, 0x38, //     Usage (Wheel)
-    0x15, 0x81, //     Logical Minimum (-127)
-    0x25, 0x7F, //     Logical Maximum (127)
-    0x75, 0x08, //     Report Size (8)
-    0x95, 0x01, //     Report Count (1)
-    0x81, 0x06, //     Input (Data, Variable, Relative)
-    0x05, 0x0C, //     Usage Page (Consumer)
+    // Each wheel comes with a switch the computer sets to get movement in parts of a notch.
+    0xA1, 0x02, //     Collection (Logical)
+    0x09, 0x48, //       Usage (Resolution Multiplier)
+    0x15, 0x00, //       Logical Minimum (0)
+    0x25, 0x01, //       Logical Maximum (1)
+    0x35, 0x01, //       Physical Minimum (1)
+    0x45, 0x78, //       Physical Maximum (120)
+    0x75, 0x02, //       Report Size (2)
+    0x95, 0x01, //       Report Count (1)
+    0xB1, 0x02, //       Feature (Data, Variable, Absolute)
+    0x09, 0x38, //       Usage (Wheel)
+    0x16, 0x01, 0x80, // Logical Minimum (-32767)
+    0x26, 0xFF, 0x7F, // Logical Maximum (32767)
+    0x35, 0x00, //       Physical Minimum (0)
+    0x45, 0x00, //       Physical Maximum (0)
+    0x75, 0x10, //       Report Size (16)
+    0x81, 0x06, //       Input (Data, Variable, Relative)
+    0xC0, //           End Collection
+    0xA1, 0x02, //     Collection (Logical)
+    0x09, 0x48, //       Usage (Resolution Multiplier)
+    0x15, 0x00, //       Logical Minimum (0)
+    0x25, 0x01, //       Logical Maximum (1)
+    0x35, 0x01, //       Physical Minimum (1)
+    0x45, 0x78, //       Physical Maximum (120)
+    0x75, 0x02, //       Report Size (2)
+    0xB1, 0x02, //       Feature (Data, Variable, Absolute)
+    0x75, 0x04, //       Report Size (4)
+    0xB1, 0x01, //       Feature (Constant)
+    0x05, 0x0C, //       Usage Page (Consumer)
     0x0A, 0x38, 0x02, // Usage (AC Pan)
-    0x95, 0x01, //     Report Count (1)
-    0x81, 0x06, //     Input (Data, Variable, Relative)
+    0x16, 0x01, 0x80, // Logical Minimum (-32767)
+    0x26, 0xFF, 0x7F, // Logical Maximum (32767)
+    0x35, 0x00, //       Physical Minimum (0)
+    0x45, 0x00, //       Physical Maximum (0)
+    0x75, 0x10, //       Report Size (16)
+    0x81, 0x06, //       Input (Data, Variable, Relative)
+    0xC0, //           End Collection
     0xC0, //   End Collection
     0xC0, // End Collection
     0x05, 0x0C, // Usage Page (Consumer)
@@ -148,34 +175,30 @@ impl KeyboardReport {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct PointerReport {
-    /// Bit 0 left, bit 1 right, bit 2 middle.
+    /// Bit 0 left, bit 1 right, bit 2 middle, bit 3 back, bit 4 forward.
     pub buttons: u8,
     /// Movement to the right.
     pub x: i16,
     /// Movement down.
     pub y: i16,
-    /// Scroll up.
-    pub wheel: i8,
-    /// Scroll right.
-    pub pan: i8,
+    /// Scroll up: 120 to a notch in the deck, whole notches for a computer that has not asked for more.
+    pub wheel: i16,
+    /// Scroll right, likewise.
+    pub pan: i16,
 }
 
 impl PointerReport {
+    /// Bytes on the wire, report id included.
+    pub const LENGTH: usize = 10;
+
     /// The bytes on the wire, report id first.
     #[must_use]
-    pub const fn to_bytes(self) -> [u8; 8] {
+    pub const fn to_bytes(self) -> [u8; Self::LENGTH] {
         let [x_low, x_high] = self.x.to_le_bytes();
         let [y_low, y_high] = self.y.to_le_bytes();
-        [
-            POINTER_ID,
-            self.buttons,
-            x_low,
-            x_high,
-            y_low,
-            y_high,
-            self.wheel.cast_unsigned(),
-            self.pan.cast_unsigned(),
-        ]
+        let [wheel_low, wheel_high] = self.wheel.to_le_bytes();
+        let [pan_low, pan_high] = self.pan.to_le_bytes();
+        [POINTER_ID, self.buttons, x_low, x_high, y_low, y_high, wheel_low, wheel_high, pan_low, pan_high]
     }
 }
 

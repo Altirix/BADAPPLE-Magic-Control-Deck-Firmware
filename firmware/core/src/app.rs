@@ -6,10 +6,12 @@ use deck_core::{
     deck::{Deck, Effect, Host, Input},
     link::{DeckState, ToTouchBar},
     settings::Settings,
+    trackpad::haptics::Pulse,
 };
 use embassy_futures::select::{Either, select};
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::ThreadModeRawMutex},
+    channel::Channel,
     signal::Signal,
 };
 use embassy_time::{Instant, Timer};
@@ -17,6 +19,8 @@ use fw_nrf::usb::{self, CAPS_LOCK, CONNECTED};
 
 static DECK: Mutex<ThreadModeRawMutex, RefCell<Option<Deck>>> = Mutex::new(RefCell::new(None));
 
+/// Taps for the trackpad to play.
+pub static TAPS: Channel<ThreadModeRawMutex, Pulse, 4> = Channel::new();
 /// The caps-lock light, when it changes.
 pub static CAPS_LIGHT: Signal<ThreadModeRawMutex, bool> = Signal::new();
 /// The keyboard light, when it changes.
@@ -51,6 +55,11 @@ pub fn handle(input: Input) {
 fn act(effect: Effect) {
     match effect {
         Effect::Tell(Host::Usb, report) => usb::post(|outbox| outbox.post(report)),
+        Effect::Tap(pulse) => {
+            if TAPS.try_send(pulse).is_err() {
+                defmt::debug!("the trackpad is behind with its taps");
+            }
+        }
         Effect::CapsLight(on) => CAPS_LIGHT.signal(on),
         Effect::KeyLight(level) => KEY_LIGHT.signal(level),
         Effect::TouchBar(ToTouchBar::State(state)) => TOUCH_BAR_STATE.signal(state),

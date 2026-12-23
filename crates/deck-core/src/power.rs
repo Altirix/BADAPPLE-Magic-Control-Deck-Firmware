@@ -24,8 +24,6 @@ const BRICK_MA: u16 = 1_500;
 const FIVE_VOLT_LIMIT_MV: u16 = 4_800;
 /// Under load, about 5 % left: the Touch Bar controller's supply can't be held below this.
 const CUTOFF_CELL_MV: u16 = 3_450;
-/// On one cell, haptic clicks pull the 3.3 V rail down from here.
-const SOFT_HAPTICS_CELL_MV: u16 = 3_700;
 /// Samples in a row before the cut-off counts.
 const CUTOFF_SAMPLES: u8 = 4;
 
@@ -108,12 +106,6 @@ impl Pack {
         let count = self.cells().count();
         let range = count.saturating_mul(2_500)..=count.saturating_mul(4_350);
         if range.contains(&vbat_mv) { Ok(()) } else { Err(PackFault::VoltageOutOfRange) }
-    }
-
-    /// Whether to go easy on the haptic clicks.
-    #[must_use]
-    pub fn wants_soft_haptics(self, vbat_mv: u16) -> bool {
-        self.cells() == Cells::One && vbat_mv < SOFT_HAPTICS_CELL_MV
     }
 }
 

@@ -26,10 +26,10 @@ async fn main(spawner: Spawner) {
     let bus = bench::share(board.power_bus).await;
     match bench::power_up(bus, &mut board.rails).await {
         None => {}
-        Some(Model::A2141) => {
+        Some((Model::A2141, _)) => {
             join(expanders(bus), bench::print_button(&mut board.button)).await;
         }
-        Some(Model::A1990) => {
+        Some((Model::A1990, _)) => {
             let mut trackpad = Trackpad::open(board.trackpad).await;
             join(controller(&mut trackpad), bench::print_button(&mut board.button)).await;
         }
@@ -63,6 +63,8 @@ async fn controller(trackpad: &mut Trackpad) {
             Some(
                 Event::Touches(_)
                 | Event::Identity { .. }
+                | Event::Actuator(_)
+                | Event::NotPlayed
                 | Event::Done
                 | Event::Partial
                 | Event::Other { .. },

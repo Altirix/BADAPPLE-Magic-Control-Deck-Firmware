@@ -47,6 +47,23 @@ fn click(clicked: bool) -> Input {
     Input::Touches(touches)
 }
 
+/// Three fingers at a height of `y`, which is in trackpad units.
+fn three_fingers(y: i16) -> Input {
+    let fingers = [-2_000, 0, 2_000].map(|x| Finger { x, y, size: 500, pressure: 50 });
+    Input::Touches(Touches { clicked: false, fingers: fingers.into_iter().collect() })
+}
+
+/// Lets time pass until the deck has nothing left to do.
+fn rest(deck: &mut Deck, mut now: u64) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    while let Some(at) = deck.next_tick() {
+        assert!(now < 100_000, "the deck must come to rest");
+        now = at.max(now).saturating_add(1);
+        deck.handle(now, Input::Tick, &mut |effect| effects.push(effect));
+    }
+    effects
+}
+
 fn told(effects: &[Effect]) -> Vec<(Host, Report)> {
     effects
         .iter()
@@ -310,6 +327,54 @@ fn the_charge_estimate_never_falls_as_the_voltage_rises() {
     assert_eq!([3_450, 3_600, 4_180].map(|mv| estimate_percent(Cells::One, mv)), [0, 10, 100]);
 }
 
+#[test]
+fn a_swipe_presses_a_shortcut_and_lets_go() {
+    let mut deck = on(&[Host::Usb]);
+    let mut effects = Vec::new();
+    for y in [0, 700, 1_400, 2_100] {
+        effects.extend(play(&mut deck, three_fingers(y)));
+    }
+    effects.extend(play(&mut deck, Input::Touches(Touches::default())));
+    effects.extend(rest(&mut deck, 0));
+    let shortcut = Report::Keyboard(KeyboardReport { modifiers: 8, keys: [0x2B, 0, 0, 0, 0, 0] });
+    assert_eq!(told(&effects), [(Host::Usb, shortcut), (Host::Usb, NOTHING)]);
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Tap(pulse) if !pulse.full)), "it is felt");
+}
+
+#[test]
+fn clicks_are_felt_and_gentler_on_a_weak_battery() {
+    let mut deck = on(&[Host::Usb]);
+    let press = |deck: &mut Deck| {
+        let effects = play(deck, click(true));
+        play(deck, click(false));
+        effects
+            .iter()
+            .find_map(|effect| if let Effect::Tap(pulse) = effect { Some(pulse.strength) } else { None })
+    };
+    let full = Settings::default().haptics.strength;
+    assert_eq!(press(&mut deck), Some(full));
+    play(&mut deck, Input::Load(Load::Reduced));
+    assert_eq!(press(&mut deck), Some(full / 2));
+    play(&mut deck, Input::Load(Load::Minimal));
+    assert_eq!(press(&mut deck), None);
+    play(&mut deck, Input::Load(Load::Normal));
+    assert_eq!(press(&mut deck), Some(full));
+}
+
+#[test]
+fn the_click_is_set_with_fn_and_two_fingers_and_remembered() {
+    let mut deck = on(&[]);
+    play(&mut deck, with_fn(&[]));
+    for y in [0, 400, 800, 1_200] {
+        let fingers = [-1_000, 1_000].map(|x| Finger { x, y, size: 500, pressure: 50 });
+        let touches = Touches { clicked: false, fingers: fingers.into_iter().collect() };
+        play(&mut deck, Input::Touches(touches));
+    }
+    let effects = play(&mut deck, Input::Touches(Touches::default()));
+    assert!(deck.settings().haptics.strength > Settings::default().haptics.strength);
+    assert!(effects.contains(&Effect::Save(deck.settings())));
+}
+
 fn any_input() -> impl Strategy<Value = Input> {
     let host = || proptest::sample::select(Host::ALL.to_vec());
     let key = proptest::sample::select(vec![0x04, 0x05, 0x1E, 0x1F, 0x20, 0x27, 0x3A, 0x3E, 0x3F, 0xE1]);
@@ -321,6 +386,9 @@ fn any_input() -> impl Strategy<Value = Input> {
         }),
         (host(), any::<bool>()).prop_map(|(host, on)| Input::Connected(host, on)),
         any::<bool>().prop_map(click),
+        any::<i16>().prop_map(three_fingers),
+        Just(Input::Touches(Touches::default())),
+        Just(Input::Tick),
         any::<bool>().prop_map(|held| Input::TouchBar(held.then_some(Press::Key(Key::F1)))),
     ]
 }
@@ -332,8 +400,12 @@ proptest! {
         let mut deck = Deck::new(Settings::default());
         let mut connected = Vec::new();
         let mut held: Vec<(Host, Report)> = Vec::new();
-        let let_go = [Input::TouchBar(None), keys(&[]), click(false)];
-        for input in story.into_iter().chain(let_go) {
+        let let_go =
+            [Input::TouchBar(None), keys(&[]), click(false), Input::Touches(Touches::default())];
+        // Time for the gestures to finish.
+        let ticks = core::iter::repeat_n(Input::Tick, 60);
+        for (step, input) in story.into_iter().chain(let_go).chain(ticks).enumerate() {
+            let now = u64::try_from(step).unwrap().saturating_mul(50);
             if let Input::Connected(host, on) = input {
                 connected.retain(|other| *other != host);
                 if on {
@@ -342,7 +414,9 @@ proptest! {
                     held.retain(|(other, _)| *other != host);
                 }
             }
-            for (host, report) in told(&play(&mut deck, input)) {
+            let mut effects = Vec::new();
+            deck.handle(now, input, &mut |effect| effects.push(effect));
+            for (host, report) in told(&effects) {
                 prop_assert!(connected.contains(&host), "told a computer that is not there");
                 held.retain(|(other, old)| (*other, core::mem::discriminant(old)) != (host, core::mem::discriminant(&report)));
                 let idle = match report {
