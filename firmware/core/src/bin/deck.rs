@@ -11,10 +11,12 @@ use embassy_nrf::{
 };
 use embassy_sync::mutex::Mutex;
 use fw_core::{
+    app,
     board::{Board, Irqs},
     i2c::{Device, SharedBus},
     keyboard, led, link,
     power::{self, Power},
+    storage::{self, Storage},
     trackpad,
 };
 use fw_nrf::{Supply, usb};
@@ -38,6 +40,11 @@ async fn start(spawner: Spawner, mut board: Board) -> Result<(), SpawnError> {
     let reset = fw_nrf::take_reset_reasons();
     defmt::info!("deck {}, reset reasons {=u32:b}", env!("CARGO_PKG_VERSION"), reset.0);
 
+    let mut storage = Storage::new(board.flash);
+    app::start(storage.load());
+    spawner.spawn(storage::run(storage)?);
+    spawner.spawn(app::clock()?);
+    spawner.spawn(app::cable()?);
     spawner.spawn(led::run(board.led)?);
     usb::start(spawner, board.usb, Irqs, "Magic Control Deck")?;
 

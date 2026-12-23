@@ -17,6 +17,7 @@ defmt = { workspace = true, optional = true }
 embedded-hal.workspace = true
 embedded-hal-async.workspace = true
 embedded-io-async.workspace = true
+embedded-storage.workspace = true
 heapless.workspace = true
 postcard.workspace = true
 serde.workspace = true

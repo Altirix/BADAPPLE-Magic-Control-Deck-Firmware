@@ -10,10 +10,14 @@ use embedded_io_async::{Read, Write};
 use heapless::Vec;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::selftest::Outcome;
+use crate::{
+    deck::{Battery, Host, Hosts},
+    keyboard::{Key, hid::MediaKey, keymap::Command},
+    selftest::{Model, Outcome},
+};
 
 /// Raise this with every change to the messages. Two sides that differ say so and don't go on.
-pub const PROTOCOL: u8 = 1;
+pub const PROTOCOL: u8 = 2;
 /// The link's speed.
 pub const BAUD: u32 = 460_800;
 /// Longest encoded frame, with its zero.
@@ -21,6 +25,28 @@ pub const MAX_FRAME: usize = 64;
 
 const MAX_PAYLOAD: usize = 48;
 const CRC: Crc<u16, Table<1>> = Crc::<u16, Table<1>>::new(&CRC_16_IBM_SDLC);
+
+/// What the Touch Bar can show of the deck.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct DeckState {
+    /// Which bar it is. An A1990's needs an Escape key: the keyboard has none.
+    pub model: Model,
+    /// The function row is media keys now, and not F1 to F12. Either way the bar sends the F-key.
+    pub media_row: bool,
+    /// The computer's caps lock is on.
+    pub caps_lock: bool,
+    /// The modifiers held, as in a HID report.
+    pub modifiers: u8,
+    /// Keyboard light, 0 to 255.
+    pub key_light: u8,
+    /// The battery, if there is one.
+    pub battery: Option<Battery>,
+    /// The computer in use.
+    pub host: Option<Host>,
+    /// The computers that can be reached.
+    pub connected: Hosts,
+}
 
 /// From the nRF52840 to the RP2354A.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,8 +59,8 @@ pub enum ToTouchBar {
     },
     /// Sets the display's brightness.
     Brightness(u8),
-    /// Tells the Touch Bar whether Fn is held.
-    FnHeld(bool),
+    /// What the deck is doing, sent with every change.
+    State(DeckState),
     /// Asks for the results of the initialisation tests.
     SelfTest,
 }
@@ -48,13 +74,11 @@ pub enum FromTouchBar {
         /// The sender's [`PROTOCOL`].
         protocol: u8,
     },
-    /// A key drawn on the Touch Bar went down or up.
-    Key {
-        /// HID key code.
-        code: u8,
-        /// Down, or up.
-        pressed: bool,
-    },
+    /// What is held on the Touch Bar now. A slider sends a press and a release for each step, 20 ms or more apart:
+    /// the computer is told of the latest state, and could miss a shorter press.
+    Held(Option<Press>),
+    /// Something the user asks of the deck itself.
+    Command(Command),
     /// One result of the initialisation tests.
     Check {
         /// Which test.
@@ -64,6 +88,23 @@ pub enum FromTouchBar {
     },
     /// No more results follow.
     SelfTestDone,
+}
+
+/// Something held on the Touch Bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Press {
+    /// A key, which works like one of the keyboard's: Fn and the layout apply.
+    Key(Key),
+    /// A media key.
+    Media(MediaKey),
+    /// A shortcut, sent as it is.
+    Shortcut {
+        /// The modifiers, as in a HID report.
+        modifiers: u8,
+        /// The key.
+        key: Key,
+    },
 }
 
 /// The Touch Bar controller's initialisation tests.

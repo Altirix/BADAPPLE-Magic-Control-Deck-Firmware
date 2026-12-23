@@ -19,7 +19,10 @@ One image serves every build: it works out the model (A1990 or A2141) and the ba
 
 - Pins: `board.rs` in each firmware crate, and nowhere else. After a change to the boards, run
   `python tools/import_pins.py ../BADAPPLE-Magic-Control-Deck`, and `cargo test` names every pin that is wrong.
-- Speeds, key options and timings: `firmware/core/src/settings.rs`.
+- What the user can change, and its defaults: `crates/deck-core/src/settings.rs`. The deck keeps it in flash.
+- Clocks and timings: `firmware/core/src/settings.rs`.
+- What the deck does: `crates/deck-core/src/deck.rs`. Everything that happens goes in there as an `Input`, and
+  everything to be done comes out as an `Effect`. `firmware/core/src/app.rs` carries both to and from the tasks.
 - The A2141's keys: `A2141_LAYOUT` in `crates/deck-core/src/keyboard/matrix.rs`. It is empty, so an A2141 types
   nothing yet. `deck-selftest` prints the place of every key pressed.
 
@@ -108,3 +111,13 @@ ran empty, only a charger does.
 
 Bluetooth and the link to the dongle, updates over USB and radio, the touch panel, and the display's high-speed mode.
 The USB ids are the test ids of pid.codes and must be replaced before anyone else gets a deck.
+
+## Keys the deck keeps for itself
+
+| Keys | What they do |
+| --- | --- |
+| Fn+1, Fn+2, Fn+3 | Use the USB cable, the dongle or Bluetooth whenever it can be reached |
+| Fn+0 | Use the best one that can be reached: the cable, then the dongle, then Bluetooth |
+| F5, F6 as media keys (Fn+F5, Fn+F6) | Keyboard light down and up |
+
+The dongle and Bluetooth do not connect yet.

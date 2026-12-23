@@ -399,6 +399,7 @@ dependencies = [
  "embedded-hal 1.0.0",
  "embedded-hal-async",
  "embedded-io-async 0.7.0",
+ "embedded-storage",
  "heapless",
  "postcard",
  "proptest",
@@ -412,6 +413,7 @@ dependencies = [
  "crc",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
+ "embedded-storage",
 ]
 
 [[package]]

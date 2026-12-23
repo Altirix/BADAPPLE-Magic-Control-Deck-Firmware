@@ -1,5 +1,7 @@
 //! HID reports and their descriptors, the same over USB and radio.
 
+use serde::{Deserialize, Serialize};
+
 use super::{Key, KeySet};
 
 /// The boot-protocol keyboard: a modifier byte, a reserved byte, six keys, and five LEDs back from the host.
@@ -178,7 +180,7 @@ impl PointerReport {
 }
 
 /// A key of the HID consumer page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum MediaKey {
     /// Screen brighter.

@@ -8,13 +8,37 @@
 use std::{collections::VecDeque, convert::Infallible};
 
 use deck_core::{
-    link::{FromTouchBar, Link, MAX_FRAME, PROTOCOL, Receiver, ToTouchBar, TouchBarCheck, encode},
+    deck::{Battery, Charge, Host, Hosts},
+    keyboard::{Key, hid::MediaKey, keymap::Command},
+    link::{
+        DeckState, FromTouchBar, Link, MAX_FRAME, PROTOCOL, Press, Receiver, ToTouchBar, TouchBarCheck,
+        encode,
+    },
     panel::{LINE_BYTES, Lane, START_UP, Step, brightness, packet, send_low_power},
-    selftest::{Outcome, Reason},
+    selftest::{Model, Outcome, Reason},
 };
 use embassy_futures::block_on;
 use embedded_io_async::{ErrorType, Read, Write};
 use proptest::prelude::*;
+
+/// The numbers that take the most bytes.
+const FULLEST: DeckState = DeckState {
+    model: Model::A2141,
+    media_row: true,
+    caps_lock: true,
+    modifiers: 255,
+    key_light: 255,
+    battery: Some(Battery {
+        percent: Some(255),
+        charge: Charge::Fault,
+        voltage_mv: u16::MAX,
+        current_ma: i16::MIN,
+        input_mv: u16::MAX,
+        minutes: Some(u16::MAX),
+    }),
+    host: Some(Host::Bluetooth),
+    connected: Hosts::NONE,
+};
 
 fn messages() -> Vec<FromTouchBar> {
     let outcomes = [Outcome::Pass, Outcome::Absent, Outcome::Skipped, Outcome::Fail(Reason::Timeout)];
@@ -29,8 +53,12 @@ fn messages() -> Vec<FromTouchBar> {
         checks.into_iter().flat_map(|check| outcomes.map(|outcome| FromTouchBar::Check { check, outcome }));
     [
         FromTouchBar::Hello { protocol: PROTOCOL },
-        FromTouchBar::Key { code: 0, pressed: false },
-        FromTouchBar::Key { code: 255, pressed: true },
+        FromTouchBar::Held(None),
+        FromTouchBar::Held(Some(Press::Key(Key(255)))),
+        FromTouchBar::Held(Some(Press::Media(MediaKey::Mute))),
+        FromTouchBar::Held(Some(Press::Shortcut { modifiers: 255, key: Key(255) })),
+        FromTouchBar::Command(Command::Light(255)),
+        FromTouchBar::Command(Command::Use(Host::Bluetooth)),
         FromTouchBar::SelfTestDone,
     ]
     .into_iter()
@@ -53,7 +81,7 @@ fn every_message_survives_the_link() {
     let to_touch_bar = [
         ToTouchBar::Hello { protocol: PROTOCOL },
         ToTouchBar::Brightness(0),
-        ToTouchBar::FnHeld(true),
+        ToTouchBar::State(FULLEST),
         ToTouchBar::SelfTest,
     ];
     for message in to_touch_bar {
@@ -75,7 +103,7 @@ proptest! {
         let mut receiver = Receiver::new();
         feed(&mut receiver, &noise);
         // At worst one frame is lost in the noise: its zero ends it.
-        let message = FromTouchBar::Key { code: 9, pressed: true };
+        let message = FromTouchBar::Held(Some(Press::Key(Key(9))));
         let frame = encode(&message).unwrap();
         feed(&mut receiver, &frame);
         prop_assert_eq!(feed(&mut receiver, &frame), vec![message]);
@@ -83,7 +111,7 @@ proptest! {
 
     #[test]
     fn a_damaged_frame_is_dropped(index in 0_usize..5, flip in 1_u8..=255) {
-        let message = FromTouchBar::Key { code: 9, pressed: true };
+        let message = FromTouchBar::Held(Some(Press::Key(Key(9))));
         let mut frame = encode(&message).unwrap();
         frame[index] ^= flip;
         let mut receiver = Receiver::new();

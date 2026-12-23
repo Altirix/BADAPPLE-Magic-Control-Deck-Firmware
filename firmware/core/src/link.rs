@@ -1,10 +1,10 @@
 //! The serial link to the Touch Bar's controller.
 
 use deck_core::{
-    keyboard::Key,
+    deck::Input,
     link::{self, FromTouchBar, PROTOCOL, ToTouchBar},
 };
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_nrf::{
     buffered_uarte::BufferedUarte,
     uarte::{self, Baudrate},
@@ -13,8 +13,8 @@ use embassy_time::{Duration, Ticker};
 use static_cell::StaticCell;
 
 use crate::{
+    app::{self, TOUCH_BAR_BRIGHTNESS, TOUCH_BAR_STATE},
     board::{Irqs, LinkPort},
-    input, settings,
 };
 
 const _: () = assert!(link::BAUD == 460_800, "change the setting in `open` as well");
@@ -54,16 +54,19 @@ pub async fn run(port: LinkPort) -> ! {
     let mut connected = false;
     let mut ticker = Ticker::every(Duration::from_secs(1));
     loop {
-        let answer = match select3(link.receive(), input::FN.wait(), ticker.next()).await {
+        let news = select(TOUCH_BAR_BRIGHTNESS.wait(), TOUCH_BAR_STATE.wait());
+        let answer = match select3(link.receive(), news, ticker.next()).await {
             Either3::First(Ok(message)) => {
                 connected |= matches!(message, FromTouchBar::Hello { .. });
-                receive(message)
+                receive(message);
+                None
             }
             Either3::First(Err(error)) => {
                 defmt::warn!("Touch Bar link, receiving: {}", error);
                 None
             }
-            Either3::Second(held) => Some(ToTouchBar::FnHeld(held)),
+            Either3::Second(Either::First(level)) => Some(ToTouchBar::Brightness(level)),
+            Either3::Second(Either::Second(state)) => Some(ToTouchBar::State(state)),
             Either3::Third(()) => (!connected).then_some(ToTouchBar::Hello { protocol: PROTOCOL }),
         };
         if let Some(message) = answer
@@ -74,14 +77,10 @@ pub async fn run(port: LinkPort) -> ! {
     }
 }
 
-/// Acts on a message, and returns the answer if it needs one.
-fn receive(message: FromTouchBar) -> Option<ToTouchBar> {
+/// Acts on a message.
+fn receive(message: FromTouchBar) {
     match message {
-        FromTouchBar::Hello { protocol: PROTOCOL } => {
-            // It may just have started, with nothing held.
-            input::touch_bar(None);
-            return Some(ToTouchBar::Brightness(settings::TOUCH_BAR_BRIGHTNESS));
-        }
+        FromTouchBar::Hello { protocol: PROTOCOL } => app::handle(Input::TouchBarStarted),
         FromTouchBar::Hello { protocol } => {
             defmt::error!(
                 "the Touch Bar speaks protocol {}, this firmware {}: update both",
@@ -89,9 +88,9 @@ fn receive(message: FromTouchBar) -> Option<ToTouchBar> {
                 PROTOCOL
             );
         }
-        FromTouchBar::Key { code, pressed } => input::touch_bar(pressed.then_some(Key(code))),
+        FromTouchBar::Held(press) => app::handle(Input::TouchBar(press)),
+        FromTouchBar::Command(command) => app::handle(Input::Command(command)),
         FromTouchBar::Check { check, outcome } => defmt::info!("Touch Bar {}: {}", check, outcome),
         FromTouchBar::SelfTestDone => {}
     }
-    None
 }

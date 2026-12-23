@@ -242,6 +242,7 @@ fn fn_changes_the_arrows_and_the_function_row() {
     let media_first = Options { media_first: true, ..plain };
     for (code, expected) in media {
         let key = Key(code);
+        // F5 and F6 are the keyboard light: see tests/deck.rs.
         let keys = if expected.is_some() { KeySet::EMPTY } else { held(&[key]) };
         assert_eq!((with_fn(key).media, with_fn(key).keys), (expected, keys));
         assert_eq!(resolve(&held(&[key]), media_first).media, expected);

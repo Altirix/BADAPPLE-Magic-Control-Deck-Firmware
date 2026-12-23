@@ -2,8 +2,8 @@
 
 use deck_core::{
     applespi::{self, Command, Event},
+    deck,
     keyboard::KeySet,
-    pointer::Pointer,
     selftest::Model,
 };
 use embassy_futures::select::{Either, select};
@@ -12,11 +12,11 @@ use embassy_nrf::{
     spim::{self, Spim},
 };
 use embassy_time::{Delay, Timer};
-use fw_nrf::usb::{self, CAPS_LOCK};
 
 use crate::{
+    app::{self, CAPS_LIGHT, KEY_LIGHT},
     board::{Irqs, TrackpadPort},
-    input, settings,
+    settings,
 };
 
 /// The controller, ready to talk to.
@@ -66,38 +66,33 @@ impl Trackpad {
     }
 }
 
-/// Turns what the trackpad sends into reports for the computer.
+/// Passes on what the trackpad sends, and sets the lights of an A1990's keyboard.
 #[embassy_executor::task]
 pub async fn run(port: TrackpadPort, model: Model) -> ! {
     let mut trackpad = Trackpad::open(port).await;
-    let mut pointer = Pointer::new(settings::POINTER);
     send(&mut trackpad, Command::EnableMultitouch).await;
-    if model == Model::A1990 {
-        send(&mut trackpad, Command::Backlight(settings::KEY_LIGHT)).await;
-    }
     loop {
-        // On an A2141 the keyboard's own task takes the caps-lock light.
-        let caps = async {
+        // An A2141's keyboard has tasks of its own for its lights.
+        let lights = async {
             match model {
-                Model::A1990 => CAPS_LOCK.wait().await,
+                Model::A1990 => match select(CAPS_LIGHT.wait(), KEY_LIGHT.wait()).await {
+                    Either::First(on) => Command::CapsLed(on),
+                    Either::Second(level) => Command::Backlight(level),
+                },
                 Model::A2141 => core::future::pending().await,
             }
         };
-        match select(trackpad.wait(), caps).await {
-            Either::First(()) => receive(&mut trackpad, &mut pointer, model).await,
-            Either::Second(on) => send(&mut trackpad, Command::CapsLed(on)).await,
+        match select(trackpad.wait(), lights).await {
+            Either::First(()) => receive(&mut trackpad, model).await,
+            Either::Second(command) => send(&mut trackpad, command).await,
         }
     }
 }
 
-async fn receive(trackpad: &mut Trackpad, pointer: &mut Pointer, model: Model) {
+async fn receive(trackpad: &mut Trackpad, model: Model) {
     match trackpad.read().await {
-        Ok(Event::Touches(touches)) => {
-            if let Some(report) = pointer.update(&touches) {
-                usb::post(|outbox| outbox.pointer(report));
-            }
-        }
-        Ok(Event::Keys(keys)) if model == Model::A1990 => input::keyboard(keys),
+        Ok(Event::Touches(touches)) => app::handle(deck::Input::Touches(touches)),
+        Ok(Event::Keys(keys)) if model == Model::A1990 => app::handle(deck::Input::Keys(keys)),
         Ok(Event::Keys(_) | Event::RollOver | Event::Done | Event::Partial | Event::Identity { .. }) => {}
         Ok(Event::Other { kind }) => {
             defmt::debug!("the trackpad sent a message of unknown type {=u16:x}", kind);
@@ -120,5 +115,5 @@ async fn send(trackpad: &mut Trackpad, command: Command) {
         Timer::after_millis(100).await;
     }
     // Keys held while the controller restarted would otherwise stay held.
-    input::keyboard(KeySet::EMPTY);
+    app::handle(deck::Input::Keys(KeySet::EMPTY));
 }

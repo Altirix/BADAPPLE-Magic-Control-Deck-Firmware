@@ -36,6 +36,15 @@ impl Outbox {
         Self { keyboard: None, media: None, pointer: None }
     }
 
+    /// Takes any report.
+    pub fn post(&mut self, report: Report) {
+        match report {
+            Report::Keyboard(report) => self.keyboard(report),
+            Report::Media(key) => self.media(key),
+            Report::Pointer(report) => self.pointer(report),
+        }
+    }
+
     /// The keyboard keys changed.
     pub const fn keyboard(&mut self, report: KeyboardReport) {
         self.keyboard = Some(report);
