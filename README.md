@@ -143,6 +143,7 @@ The layers are in `crates/deck-core/src/keyboard/keymap.rs`. `caps_lock_layer: f
 | 3 blinks | The battery does not fit the cell-count resistor, or is flat |
 | 4 blinks | The battery is plugged in backwards |
 | 5 blinks | Only one of the A2141's two keyboard expanders answers |
+| Slow, even blinks | The battery test waits for the charger to be unplugged |
 | 6 blinks | Charging stopped to protect the battery: too hot, its gauge silent, a charger fault, or it took too long |
 
 Hold the power button for three seconds to switch off. A press or a charger starts the deck again; after the battery
@@ -163,6 +164,24 @@ ran empty, only a charger does.
 Too much current, 50 °C or a low battery dims the lights and then switches them off. If the battery still gives half
 more than its limit, or reaches 60 °C, the deck switches off. Firmware looks every two seconds and can't disconnect the
 battery, so it is no short-circuit protection: an own pack must have its own protection circuit.
+
+### Measuring an own pack
+
+```powershell
+cargo battery-test
+```
+
+This is the whole program with a test on top, so the deck works meanwhile and every limit above applies. It takes most
+of a day, and the debug probe can come off once it runs.
+
+1. Plug a charger in, and wait until the LED blinks slowly. After six blinks, unplug the charger and plug it in again.
+2. Unplug every charger and computer. Leave the deck alone until it switches itself off. Plugging one in, or switching
+   the deck off, ends the test without a result.
+3. Plug the charger in, connect the probe and run the command again. The log starts with the result and with gentle
+   limits for a used pack, to copy into `OWN_PACK`. Nothing changes by itself. Then load `cargo deck` again.
+
+The result is what the deck can use: it stops at 3.45 V a cell, with a few percent left. The charger's data sheet gives
+no accuracy for the current out of the battery, so compare it with a meter in the battery's lead once before trusting it.
 
 ## Not written yet
 

@@ -9,6 +9,7 @@ pub mod applespi;
 pub mod bar;
 pub mod battery;
 pub mod bq25792;
+pub mod capacity;
 pub mod ch224q;
 pub mod deck;
 pub mod gauge;

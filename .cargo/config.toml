@@ -7,6 +7,7 @@ runner = "probe-rs run --chip RP235x"
 rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x", "-C", "link-arg=-Tdefmt.x"]
 
 [alias]
+battery-test = "run --release --target thumbv7em-none-eabihf -p fw-core --bin battery-test"
 deck = "run --release --target thumbv7em-none-eabihf -p fw-core --bin deck"
 deck-selftest = "run --release --target thumbv7em-none-eabihf -p fw-core --bin deck-selftest"
 dongle-selftest = "run --release --target thumbv7em-none-eabihf -p fw-dongle --bin dongle-selftest"

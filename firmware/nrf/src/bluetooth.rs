@@ -72,6 +72,25 @@ macro_rules! bluetooth_parts {
     };
 }
 
+/// Binds the interrupts of [`start`] and [`crate::usb::start`] to a struct of this name. Each program does this for
+/// itself: the self-tests bind some of the same interrupts to something else.
+#[macro_export]
+macro_rules! bind_radio_and_usb {
+    ($name:ident) => {
+        ::embassy_nrf::bind_interrupts!(
+            struct $name {
+                RADIO => ::nrf_mpsl::HighPrioInterruptHandler;
+                TIMER0 => ::nrf_mpsl::HighPrioInterruptHandler;
+                RTC0 => ::nrf_mpsl::HighPrioInterruptHandler;
+                EGU0_SWI0 => ::nrf_mpsl::LowPrioInterruptHandler;
+                CLOCK_POWER => ::nrf_mpsl::ClockInterruptHandler,
+                    ::embassy_nrf::usb::vbus_detect::InterruptHandler;
+                USBD => ::embassy_nrf::usb::InterruptHandler<::embassy_nrf::peripherals::USBD>;
+            }
+        );
+    };
+}
+
 /// Which end of a link this chip is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, defmt::Format)]
 pub enum Role {

@@ -45,6 +45,21 @@ pub static CONNECTED: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 /// Wakes a sleeping computer.
 static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
+/// The interrupts the USB device needs, bound to its handlers.
+pub trait Interrupts:
+    Binding<USBD, usb::InterruptHandler<peripherals::USBD>>
+    + Binding<CLOCK_POWER, vbus_detect::InterruptHandler>
+    + 'static
+{
+}
+
+impl<T> Interrupts for T where
+    T: Binding<USBD, usb::InterruptHandler<peripherals::USBD>>
+        + Binding<CLOCK_POWER, vbus_detect::InterruptHandler>
+        + 'static
+{
+}
+
 /// Starts the USB device. It connects once there is 5 V on the port, and not before.
 ///
 /// # Errors
@@ -52,9 +67,7 @@ static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 pub fn start(
     spawner: Spawner,
     usbd: Peri<'static, peripherals::USBD>,
-    irqs: impl Binding<USBD, usb::InterruptHandler<peripherals::USBD>>
-    + Binding<CLOCK_POWER, vbus_detect::InterruptHandler>
-    + 'static,
+    irqs: impl Interrupts,
     product: &'static str,
 ) -> Result<(), SpawnError> {
     static CONFIGURATION: StaticCell<[u8; 256]> = StaticCell::new();

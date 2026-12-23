@@ -5,6 +5,7 @@ use deck_core::{
     store::Store,
 };
 use embassy_futures::select::{Either3, select3};
+use embassy_sync::{blocking_mutex::raw::ThreadModeRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer};
 use nrf_mpsl::Flash;
 use serde::{Serialize, de::DeserializeOwned};
@@ -17,9 +18,13 @@ use crate::{
 /// The last four pages, which `memory.x` keeps free: two for the pairings, two for the settings.
 const BONDS: Store<Bonds, { bluetooth::BONDS_RECORD }> = Store::new(0x000F_C000, bluetooth::BONDS_VERSION);
 const SETTINGS: Store<Settings> = Store::new(0x000F_E000, settings::VERSION);
-/// How long the settings must stay the same before they are written. Every step of the light would wear the flash
-/// otherwise. It is no longer than the power button is held to switch off, so nothing is lost then.
+/// How long the settings must stay the same before they are written.
+///
+/// Every step of the light would wear the flash otherwise. It is no longer than the power button is held to switch off, so nothing is lost then.
 const SETTLE: Duration = Duration::from_secs(2);
+
+/// The settings were written, or that failed.
+pub static SETTINGS_KEPT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 
 /// The chip's flash.
 #[expect(missing_debug_implementations, reason = "holds a peripheral, which has no state to print")]
@@ -84,6 +89,7 @@ pub async fn run(mut storage: Storage) -> ! {
             Either3::Third(()) => {
                 if let Some((settings, _)) = waiting.take() {
                     storage.save(&SETTINGS, "settings", &settings).await;
+                    SETTINGS_KEPT.signal(());
                 }
             }
         }
