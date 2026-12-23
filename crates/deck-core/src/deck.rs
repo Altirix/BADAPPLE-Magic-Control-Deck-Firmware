@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     applespi::Touches,
     battery::Load,
+    capacity::Capacity,
     keyboard::{
         Key, KeySet,
         hid::{KeyboardReport, PointerReport},
@@ -144,6 +145,8 @@ pub enum Input {
     Battery(Option<Battery>),
     /// How much the battery lets the deck draw.
     Load(Load),
+    /// A battery test ended with this.
+    Tested(Capacity),
     /// The time [`Deck::next_tick`] asked for has come.
     Tick,
 }
@@ -292,6 +295,10 @@ impl Deck {
                     out(self.key_light());
                     out(self.touch_bar_brightness());
                 }
+            }
+            Input::Tested(capacity) => {
+                self.settings.battery_test = Some(capacity);
+                out(Effect::Save(self.settings));
             }
             Input::Command(command) => self.command(command, out),
             Input::Tick => {

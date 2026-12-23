@@ -12,9 +12,11 @@ use crate::app::SAVE;
 
 /// Where the settings are: the last two pages, which `memory.x` keeps free.
 const START: u32 = 0x000F_E000;
-/// How long the settings must stay the same before they are written. Every step of the light would wear the flash
+/// How long the settings must stay the same before they are written.
+///
+/// Every step of the light would wear the flash
 /// otherwise. It is no longer than the power button is held to switch off, so nothing is lost then.
-const SETTLE: Duration = Duration::from_secs(2);
+pub const SETTLE: Duration = Duration::from_secs(2);
 
 type SettingsStore = Store<Nvmc<'static>, Settings>;
 

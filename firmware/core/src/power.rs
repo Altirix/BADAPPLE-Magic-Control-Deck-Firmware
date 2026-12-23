@@ -1,18 +1,19 @@
 //! The battery, the charger, the ports and the rails.
 
 use deck_core::{
-    battery::{ChargeGuard, Hold, Limits, Load, LoadGuard},
-    bq25792::{Bq25792, Error, Measurements, Watchdog},
+    battery::{self, ChargeGuard, Hold, Limits, Load, LoadGuard},
+    bq25792::{Bq25792, Error, Measurements, Status, Watchdog},
+    capacity::{CapacityTest, Phase, Reading},
     ch224q::{Ch224q, Source},
     deck,
-    gauge::Gauge,
+    gauge::{Gauge, Readings},
     power::{self, Cutoff, Pack, StartUp},
     selftest::{Model, PowerBus},
 };
 use embassy_futures::select::{Either3, select3};
 use embassy_nrf::{gpio::Input, pac::gpio::vals::Sense, wdt::WatchdogHandle};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
-use embassy_time::{Delay, Duration, Timer, with_timeout};
+use embassy_time::{Delay, Duration, Instant, Timer, with_timeout};
 use heapless::Vec;
 
 use crate::{
@@ -20,7 +21,7 @@ use crate::{
     i2c::{Device, PdBuses, Port, SharedBus},
     led::{self, Light, Trouble},
     rails::Rails,
-    settings,
+    settings, storage,
 };
 
 /// Sent once, when the trackpad and the keyboard have power.
@@ -54,6 +55,8 @@ pub struct Power {
     pub watchdog: Option<WatchdogHandle>,
     /// Already tripped when the battery was empty the last time.
     pub cutoff: Cutoff,
+    /// Measures the battery's capacity along the way, if there is one.
+    pub test: Option<CapacityTest>,
 }
 
 /// What the task remembers from one round to the next.
@@ -124,6 +127,7 @@ impl Power {
         let empty = gauge.is_some_and(|gauge| gauge.alarms.stop_discharging());
         if memory.cutoff.sample(cells, if empty { 0 } else { now.vbat_mv }, status.vbus_present) {
             defmt::warn!("the battery is empty: {} mV", now.vbat_mv);
+            self.finish_test().await;
             self.switch_off(WakeOn::Charger).await;
         }
 
@@ -138,9 +142,17 @@ impl Power {
         if memory.reversed {
             led::show(Light::Trouble(Trouble::ReversedBattery));
         } else if let Some(pack) = found.pack() {
-            let trouble = memory.hold.is_some_and(Hold::is_trouble);
-            led::show(if trouble { Light::Trouble(Trouble::Charging) } else { Light::Running });
             self.start_rails(memory, pack).await;
+            self.watch_test(&now, status, gauge.as_ref());
+            led::show(if !memory.running {
+                Light::Trouble(Trouble::Keyboard)
+            } else if memory.hold.is_some_and(Hold::is_trouble) {
+                Light::Trouble(Trouble::Charging)
+            } else if self.test.is_some_and(|test| test.phase() == Phase::Full) {
+                Light::Unplug
+            } else {
+                Light::Running
+            });
         } else {
             led::show(Light::Trouble(Trouble::Battery));
         }
@@ -203,11 +215,46 @@ impl Power {
                 app::handle(deck::Input::Ready(model));
                 READY.signal(model);
             }
-            Err(reason) => {
-                defmt::error!("keyboard expanders: {}", reason);
-                led::show(Light::Trouble(Trouble::Keyboard));
-            }
+            Err(reason) => defmt::error!("keyboard expanders: {}", reason),
         }
+    }
+
+    /// Lets the battery test see this round, and says how it goes.
+    fn watch_test(&mut self, now: &Measurements, status: Status, gauge: Option<&Readings>) {
+        let Some(test) = &mut self.test else { return };
+        let before = test.phase();
+        let phase = test.update(Reading {
+            now_ms: Instant::now().as_millis(),
+            draw_ma: battery::discharge_ma(*now, gauge),
+            input_present: status.vbus_present,
+            charge: status.charge,
+            has_gauge: gauge.is_some(),
+        });
+        match (before, phase) {
+            (Phase::Emptying(before), Phase::Emptying(so_far)) => {
+                if so_far.minutes / 5 != before.minutes / 5 {
+                    defmt::info!("battery test: {} so far, now at {} mV", so_far, now.vbat_mv);
+                }
+            }
+            _ if before == phase => {}
+            (_, Phase::Charging) => defmt::info!("battery test: not full any more, charging again"),
+            (_, Phase::Full) => defmt::info!("battery test: full. Unplug every charger and computer now"),
+            (_, Phase::Emptying(_)) => {
+                defmt::info!("battery test: running down until the deck switches off. Plug nothing in");
+            }
+            (_, Phase::Stopped(why)) => defmt::error!("battery test: stopped without a result: {}", why),
+        }
+    }
+
+    /// Keeps the battery test's result, if there is one, before the deck switches off.
+    async fn finish_test(&mut self) {
+        let Some(found) = self.test.as_ref().and_then(CapacityTest::finish) else { return };
+        self.rails.all_off();
+        defmt::info!("battery test: {}", found);
+        app::handle(deck::Input::Tested(found));
+        Timer::after(storage::SETTLE).await;
+        Timer::after_millis(500).await;
+        self.pet();
     }
 
     /// Passes a change of load on, or switches off when cutting the load was not enough.

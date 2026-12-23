@@ -1,6 +1,7 @@
 //! Settings in flash, with the power going at the worst moments.
 
 use deck_core::{
+    capacity::Capacity,
     deck::Host,
     settings::{self, Settings},
     store::{Error, RECORD, Store},
@@ -39,6 +40,7 @@ fn the_last_value_counts_and_pages_wear_evenly() {
 fn every_setting_survives() {
     let mut value = Settings { preferred_host: Some(Host::Dongle), touch_bar_brightness: 1, ..light(2) };
     value.keyboard.media_first = true;
+    value.battery_test = Some(Capacity { mah: u16::MAX, minutes: u16::MAX });
     value.haptics.strength = u8::MAX;
     value.haptics.softness = u8::MAX;
     let mut flash = Flash::new();
