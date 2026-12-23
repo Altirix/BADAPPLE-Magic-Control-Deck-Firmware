@@ -5,7 +5,8 @@ use embassy_nrf::spim::Frequency;
 use embassy_time::Duration;
 
 /// How the keys are laid out.
-pub const KEYBOARD: Options = Options { swap_command_and_option: true, media_first: false };
+pub const KEYBOARD: Options =
+    Options { swap_command_and_option: true, media_first: false, caps_lock_layer: true };
 /// How fast the pointer moves and scrolls. The numbers are guesses.
 pub const POINTER: Speed = Speed { units_per_count: 8, units_per_notch: 400, wheel_direction: false };
 /// Keyboard light, 0 to 255.

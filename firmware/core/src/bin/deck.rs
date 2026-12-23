@@ -13,7 +13,7 @@ use embassy_sync::mutex::Mutex;
 use fw_core::{
     board::{Board, Irqs},
     i2c::{Device, SharedBus},
-    keyboard, led, link,
+    input, keyboard, led, link,
     power::{self, Power},
     trackpad,
 };
@@ -39,6 +39,7 @@ async fn start(spawner: Spawner, mut board: Board) -> Result<(), SpawnError> {
     defmt::info!("deck {}, reset reasons {=u32:b}", env!("CARGO_PKG_VERSION"), reset.0);
 
     spawner.spawn(led::run(board.led)?);
+    spawner.spawn(input::run()?);
     usb::start(spawner, board.usb, Irqs, "Magic Control Deck")?;
 
     if !board.power_bus.is_idle().await {

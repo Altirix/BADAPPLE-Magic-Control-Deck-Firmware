@@ -1,11 +1,13 @@
 //! From key switches to what the computer sees.
 //!
 //! Both models end up as a [`KeySet`]: the A1990's trackpad controller reports HID key codes itself, the A2141's
-//! [`matrix`] is scanned, debounced and translated. [`keymap`] then turns the set into HID reports.
+//! [`matrix`] is scanned, debounced and translated. [`layers`] then turns the
+//! set into what the computer sees, as [`keymap`] says.
 
 pub mod debounce;
 pub mod hid;
 pub mod keymap;
+pub mod layers;
 pub mod matrix;
 
 /// A key, named by its code on the HID keyboard page (`0x04` is A).
@@ -21,6 +23,8 @@ impl Key {
     pub const ENTER: Self = Self(0x28);
     /// Backspace.
     pub const BACKSPACE: Self = Self(0x2A);
+    /// Tab.
+    pub const TAB: Self = Self(0x2B);
     /// Caps lock.
     pub const CAPS_LOCK: Self = Self(0x39);
     /// F1. F2 to F12 follow it.
