@@ -8,6 +8,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+critical-section.workspace = true
 cortex-m.workspace = true
 cortex-m-rt.workspace = true
 deck-core = { workspace = true, features = ["defmt"] }

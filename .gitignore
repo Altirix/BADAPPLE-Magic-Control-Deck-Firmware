@@ -3,3 +3,8 @@
 /lcov.info
 /mutants.out*
 .DS_Store
+
+# Apple's, not ours to publish.
+/firmware/touchbar/touch-*.bin
+*.im4p
+__pycache__/
