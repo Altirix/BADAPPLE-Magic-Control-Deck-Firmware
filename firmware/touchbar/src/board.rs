@@ -32,6 +32,9 @@ bind_interrupts!(
 /// The touch panel's clock. Linux runs the same controller at 11.5 MHz.
 const TOUCH_CLOCK: u32 = 8_000_000;
 
+/// The display's DMA channel by number, for the checksum hardware: `DMA_CH0`, as given out below.
+pub(crate) const DISPLAY_CHANNEL: u8 = 0;
+
 // The display's lanes by number, for the change between low-power and high-speed mode: it takes less time than the
 // pin drivers do. `cargo test` checks these too.
 

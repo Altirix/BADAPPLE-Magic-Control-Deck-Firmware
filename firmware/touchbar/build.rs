@@ -3,7 +3,7 @@
 use std::{env, error::Error, fs, path::Path, path::PathBuf};
 
 /// Not in the repository. A build without them has no touch.
-const OPTIONAL: [&str; 2] = ["touch-firmware.bin", "touch-calibration.bin"];
+const OPTIONAL: [&str; 3] = ["touch-firmware-a1990.bin", "touch-firmware-a2141.bin", "touch-calibration.bin"];
 
 fn main() -> Result<(), Box<dyn Error>> {
     let out = PathBuf::from(env::var("OUT_DIR")?);

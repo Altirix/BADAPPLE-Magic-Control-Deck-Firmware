@@ -98,18 +98,22 @@ says.
 ## The touch controller's firmware
 
 The Touch Bar's touch controller starts empty: the Mac gives it Apple's firmware at every start, and so must the deck.
-That file is Apple's, so it is not in this repository, and a build without it has no touch. It has to come from Apple's
-own system files for the same Mac, as `Multitouch.im4p` or the property list inside it:
+That firmware is Apple's, so it is not in this repository, and a build without it has no touch. This takes it out of the
+T2 chip's system files, which Apple has on its server:
 
 ```powershell
-pip install pyliblzfse
-python tools/touch_firmware.py Multitouch.im4p
+python tools/touch_firmware.py A2141
 ```
 
-This writes `firmware/touchbar/touch-firmware.bin`, which git ignores, and the next build takes it in. Don't publish an
-image built with it. Three things are assumptions until the first board: that the A1990's and A2141's controller speaks
-the protocol Linux uses on newer Touch Bars, that the T2's system files hold the firmware in the same form, and that
-touch works without the bar's own calibration (`touch-calibration.bin`, if you have one).
+It writes `firmware/touchbar/touch-firmware-a2141.bin`, which git ignores, and the next build takes it in. For the A1990
+use `A1990`: that downloads 180 MB, and needs 7-Zip (`winget install 7zip.7zip`). A build can have both, and loads the
+one for the model the core reports. `try-touch` runs without the core's word: set the model at the top of
+`firmware/touchbar/src/bin/try-touch.rs`. Don't publish an image built with these files.
+
+Apple's files say that both models use the protocol this driver speaks. Two things are assumptions until the first
+board: that it works on these bars, and that touch works without the bar's own calibration (`touch-calibration.bin`, if
+you have one). The Mac kept the calibration in its own memory, and there is an I2C memory for it on the bar's bus, at
+address 0x50; `try-touch` prints what is in it.
 
 ## The program
 

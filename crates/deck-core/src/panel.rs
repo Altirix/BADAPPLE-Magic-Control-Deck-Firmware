@@ -15,7 +15,7 @@ use crate::selftest::Model;
 
 mod frame;
 
-pub use frame::{Burst, Frame, HEAD_WORDS, LINE_PACKET, MAX_TAIL_WORDS};
+pub use frame::{Burst, Checksum, Frame, HEAD_WORDS, LINE_PACKET, MAX_TAIL_WORDS, Software};
 
 /// Pixels across the bar's short side.
 pub const WIDTH: u16 = 60;

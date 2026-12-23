@@ -15,9 +15,10 @@ use embassy_time::{Delay, Timer};
 
 use crate::board::TouchPort;
 
-/// Apple's firmware for the controller, from `firmware/touchbar/touch-firmware.bin`. Empty if that file was not
-/// there when this was built: it is not in the repository, because it is Apple's.
-static FIRMWARE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/touch-firmware.bin"));
+/// Apple's firmware for the controller of each bar, from `firmware/touchbar/touch-firmware-*.bin`. Empty if the
+/// file was not there when this was built: it is not in the repository, because it is Apple's.
+static FIRMWARE_A1990: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/touch-firmware-a1990.bin"));
+static FIRMWARE_A2141: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/touch-firmware-a2141.bin"));
 /// This bar's calibration, from `touch-calibration.bin`. The controller also runs without.
 static CALIBRATION: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/touch-calibration.bin"));
 
@@ -33,6 +34,7 @@ pub struct Touch {
     controller:
         Controller<Spi<'static, PIO0, 0, Async>, Output<'static>, Output<'static>, Input<'static>, Delay>,
     clock_reset_l: Output<'static>,
+    model: Model,
     tracker: Tracker,
     failures: u8,
 }
@@ -44,13 +46,15 @@ impl Touch {
         Self {
             controller: Controller::new(port.spi, port.select_l, port.reset_l, port.int_l, Delay),
             clock_reset_l: port.clock_reset_l,
+            model,
             tracker: Tracker::new(Glass::of(model), Shape::of(model)),
             failures: 0,
         }
     }
 
-    /// Changes to the glass of another model. A finger that is down now comes down again.
+    /// Changes to the bar of another model. It needs a [`Self::start`], because the firmware is another one too.
     pub fn fit(&mut self, model: Model) {
+        self.model = model;
         self.tracker = Tracker::new(Glass::of(model), Shape::of(model));
     }
 
@@ -59,13 +63,17 @@ impl Touch {
     /// # Errors
     /// When the controller does not answer or this build has no firmware for it.
     pub async fn start(&mut self) -> Result<Contacts, Error> {
-        // The panel's 32 kHz clock has a reset of its own. Nobody has published what the controller wants from
-        // it: taken here is that it must run first.
+        // The panel's 32 kHz clock has a reset of its own. Apple's device tree lists the clock as the controller's
+        // power-up step, apart from its reset: taken here is that it must run first.
         self.clock_reset_l.set_high();
         Timer::after_millis(5).await;
         self.failures = 0;
         let forgotten = self.tracker.cancel();
-        self.controller.start(FIRMWARE, CALIBRATION).await?;
+        let firmware = match self.model {
+            Model::A1990 => FIRMWARE_A1990,
+            Model::A2141 => FIRMWARE_A2141,
+        };
+        self.controller.start(firmware, CALIBRATION).await?;
         Ok(forgotten)
     }
 
